@@ -31,14 +31,16 @@
         <p>SportsHub uses one AIOStreams manifest URL. To use multiple sports addons, combine them in the same AIOStreams configuration. If you keep a separate one for movies and TV, use your sports configuration here.</p>
         <p>SportsHub shows live games and upcoming fixtures. Replays and highlights won’t appear in SportsHub, even if you enable them in your source addons.</p>
         <div id="source-setup" hidden>
-          <p>Configure each addon first. Save its settings and copy the manifest URL it gives you.</p>
+          <p>Choose any of these sources and copy its manifest URL. If the source has a setup page, save your settings there first.</p>
           <ul class="sources">
             <li><a href="https://nuviosports.xyz/configure" target="_blank" rel="noopener noreferrer">NuvioLiveSports ↗</a></li>
-            <li><a href="https://sports.highfly.to/configure" target="_blank" rel="noopener noreferrer">HighFly Sports ↗</a></li>
             <li><a href="https://cncverse.dpdns.org/" target="_blank" rel="noopener noreferrer">CNCVerse ↗</a></li>
             <li><a href="https://pengu.uk/" target="_blank" rel="noopener noreferrer">PenguPlay ↗</a></li>
+            <li><a href="https://stremverse1.alwaysdata.net/manifest.json" target="_blank" rel="noopener noreferrer">StremVerse manifest ↗</a></li>
+            <li><a href="https://sports.nebulapro.xyz/sports" target="_blank" rel="noopener noreferrer">Nebula Sports ↗</a></li>
           </ul>
           <p>Enable live sports in PenguPlay or live event catalogs in CNCVerse if you use those addons.</p>
+          <p>For Nebula Sports, use the manifest generated for your setup.</p>
           <p>Open the template in ForTheWeak, or import it by URL on your own AIOStreams instance with Live and HTTP streams enabled. Paste your configured addon manifests, save the configuration, and copy its AIOStreams manifest URL.</p>
           <div class="actions">
             <a class="primary cta" href="https://aiostreams.fortheweak.cloud/stremio/configure?template=https%3A%2F%2Fraw.githubusercontent.com%2Freelhumann-glitch%2Fsportshub%2Fmain%2Faiostreams-template.json" target="_blank" rel="noopener noreferrer">Open Template in Public AIOStreams ↗</a>
@@ -65,7 +67,7 @@
           <label><input type="radio" name="language" value="english"> English only</label>
           <label><input type="radio" name="language" value="selected"> Selected languages</label>
           <label><input type="radio" name="language" value="any"> Any language</label>
-          <small>English preferred includes English and unlabeled feeds. SportsHub still sorts by quality first.</small>
+          <small>English preferred includes English and unlabeled feeds. SportsHub lists verified feeds first.</small>
         </fieldset>
         <fieldset id="language-options" hidden>
           <legend>Select one or more languages</legend>

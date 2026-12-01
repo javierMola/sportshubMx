@@ -1,4 +1,4 @@
-# SportsHub 0.3.0
+# SportsHub 0.3.1
 
 SportsHub is a self-hosted sports addon for Nuvio that shows live games, upcoming fixtures, and matchup artwork. It uses one AIOStreams manifest URL. To use multiple sports addons, combine them in the same AIOStreams configuration.
 
@@ -7,6 +7,8 @@ SportsHub is a self-hosted sports addon for Nuvio that shows live games, upcomin
 **[Update SportsHub →](https://reelhumann-glitch.github.io/sportshub/update.html)**
 
 The wizard guides you through AIOStreams setup, optional catalog selection, Cloudflare deployment, and installation in Nuvio.
+
+See the [0.3.1 changelog](CHANGELOG.md) for new sources, stream verification, and game-details artwork changes.
 
 <details>
 <summary>Manual browser setup and troubleshooting</summary>
@@ -28,11 +30,12 @@ The wizard guides you through AIOStreams setup, optional catalog selection, Clou
 3. Start a fresh sports configuration, paste at least one configured addon manifest into its matching field, and save. The template supplies its own addon list and preserves upstream stream labels.
 4. Copy the new AIOStreams manifest URL into your Cloudflare `AIOSTREAMS_MANIFEST_URL` secret.
 
-SportsHub handles its own sport and league filters, highlights exclusion, language rules, and resolution-first sorting. The template connects the sources and leaves AIOStreams' filters and other preferences at the values already set in that configuration. Install the SportsHub manifest in Nuvio to see the curated catalogs.
+The template offers Nuvio Live Sports, CNCVerse, PenguPlay, StremVerse, and Nebula Sports. SportsHub applies its own sport, league, language, and playback filters. Install the SportsHub manifest in Nuvio to see the curated catalogs.
 
 If you see `JSON.parse: unexpected character at line 1 column 1`, check that your file opens as JSON beginning with `{`. GitHub's regular file preview is an HTML page. Use the raw link above to get the JSON.
 
 The template was built from scratch with blank inputs. It contains no existing manifest URLs, configuration identifiers or account credentials.
+
 
 </details>
 
@@ -60,7 +63,9 @@ Install dependencies with `npm ci`, sign into your own account with `npx wrangle
 
 SportsHub advertises landscape cards. Team games use matchup artwork. Combat sports, motorsport, and other event-style listings use provider artwork when available, then a promotion logo or a generated title card. Card layout depends on your Nuvio client.
 
-SportsHub checks a limited number of HLS playlists on trusted hosts when you open a game. It removes feeds that are gone or return invalid playlist content and keeps feeds when the check is inconclusive. Logo fallbacks are from Wikimedia Commons ([UFC](https://commons.wikimedia.org/wiki/File:UFC_Logo.svg), [WWE](https://commons.wikimedia.org/wiki/File:WWE_Official_Logo.svg), and [Formula 1](https://commons.wikimedia.org/wiki/File:Formula_One_logo.svg)).
+Game details use a separate background with a centered league or promotion logo. If a logo is unavailable, SportsHub centers the league or sport name.
+
+SportsHub checks HLS playlists on trusted hosts in parallel batches of six when you open a game. It prioritizes advertised resolution, then bitrate, and continues until a batch contains a verified stream, all eligible playlists have been checked, or it reaches 24 new checks. It caches verified and dead results for 30 seconds per Worker instance, lists verified playlists first, and drops URLs that return 404, 410, or non-playlist content. Unchecked and inconclusive streams stay available. Logo fallbacks are from Wikimedia Commons ([UFC](https://commons.wikimedia.org/wiki/File:UFC_Logo.svg), [WWE](https://commons.wikimedia.org/wiki/File:WWE_Official_Logo.svg), and [Formula 1](https://commons.wikimedia.org/wiki/File:Formula_One_logo.svg)).
 
 ## Sports metadata
 
@@ -69,7 +74,7 @@ SportsHub uses the built-in public TheSportsDB key for fixture metadata. The [of
 SportsHub caches fixture snapshots for 10 minutes at each Cloudflare edge location and can reuse up to six hours of recent fixtures when an upstream source fails. API-Sports data refreshes at most hourly per catalog mode and edge location when the cache is available. The artwork renderer can use team logos supplied by addons when a metadata logo is missing or fails to load.
 
 - `/manifest.json` returns the install manifest.
-- `/diagnostics/providers.json` reports source catalog status without returning manifest URLs.
+- `/diagnostics/providers.json` reports source catalog status without returning manifest URLs. Add `?diagnostics=1` to a SportsHub stream endpoint to see counts before playlist checks.
 - `npm test` runs the local tests.
 
 For local development, copy `dev.vars.example` to `.dev.vars`, add your AIOStreams manifest URL, and run `npm run dev`. The included Atkinson Hyperlegible Next font license is in `assets/OFL.txt`.

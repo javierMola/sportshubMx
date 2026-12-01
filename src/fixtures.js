@@ -167,7 +167,8 @@ export function publicBadge(value) {
   try {
     const url = new URL(value);
     const sportsDbBadge = ['www.thesportsdb.com', 'r2.thesportsdb.com'].includes(url.hostname) && url.pathname.startsWith('/images/');
-    const espnBadge = url.hostname === 'a.espncdn.com' && url.pathname.startsWith('/i/teamlogos/');
+    const espnBadge = url.hostname === 'a.espncdn.com' && (url.pathname.startsWith('/i/teamlogos/')
+      || /^\/i\/leaguelogos\/soccer\/500\/\d+\.png$/.test(url.pathname));
     const sofaBadge = url.hostname === 'img.sofascore.com' && /^\/api\/v1\/team\/\d+\/image\/?$/.test(url.pathname);
     const pwhlBadge = url.hostname === 'res.cloudinary.com' && url.pathname.startsWith('/pwhl-low/image/upload/');
     const apiBadge = url.hostname === 'media.api-sports.io' && /^\/(?:football|basketball|hockey|rugby)\/teams\/\d+\.png$/.test(url.pathname);
@@ -244,6 +245,45 @@ const PROMOTION_ARTWORK = [
 export function promotionArtwork({ name, competition, sport }) {
   if (!['mma', 'motorsport'].includes(sport)) return;
   return PROMOTION_ARTWORK.find(([pattern]) => pattern.test([name, competition].join(' ')));
+}
+
+const LEAGUE_LOGOS = [
+  [/\b(?:pwhl|professional women.s hockey league)\b/i, 'teamlogos/leagues/500/pwhl.png'],
+  [/\b(?:nhl|national hockey league)\b/i, 'teamlogos/leagues/500/nhl.png'],
+  [/\b(?:wnba|women.s national basketball association)\b/i, 'teamlogos/leagues/500/wnba.png'],
+  [/\b(?:nba|national basketball association)\b/i, 'teamlogos/leagues/500/nba.png'],
+  [/\b(?:nfl|national football league)\b/i, 'teamlogos/leagues/500/nfl.png'],
+  [/\b(?:mlb|major league baseball)\b/i, 'teamlogos/leagues/500/mlb.png'],
+  [/^(?:(?:english|england) )?premier league$|^epl$/i, 'leaguelogos/soccer/500/23.png'],
+  [/^(?:(?:spanish|spain) )?la ?liga$/i, 'leaguelogos/soccer/500/15.png'],
+  [/^(?:(?:italian|italy) )?serie a$/i, 'leaguelogos/soccer/500/12.png'],
+  [/^(?:(?:german|germany) )?bundesliga$/i, 'leaguelogos/soccer/500/10.png'],
+  [/^(?:(?:french|france) )?ligue 1$/i, 'leaguelogos/soccer/500/9.png'],
+  [/^(?:uefa )?champions league$/i, 'leaguelogos/soccer/500/2.png'],
+  [/^(?:uefa )?europa league$/i, 'leaguelogos/soccer/500/2310.png'],
+  [/^(?:english )?fa cup$/i, 'leaguelogos/soccer/500/40.png'],
+  [/^(?:fifa )?world cup(?: 20\d{2})?$/i, 'leaguelogos/soccer/500/4.png']
+];
+
+export async function detailsBackground(event, sportName) {
+  const competition = typeof event.competition === 'string' ? event.competition.trim() : '';
+  const promotion = promotionArtwork(event);
+  const path = LEAGUE_LOGOS.find(([pattern]) => pattern.test(competition))?.[1];
+  const logo = promotion ? await badgeData(promotion[2], true)
+    : path ? await badgeData(`https://a.espncdn.com/i/${path}`) : '';
+  const label = (promotion?.[1] || competition || sportName).slice(0, 64);
+  const size = Math.min(46, Math.floor(326 / Math.max(1, label.length) * 1.5));
+  const centerpiece = logo
+    ? `<circle cx="480" cy="270" r="105" fill="#f4f7fc"/>
+       <image href="${logo}" x="396" y="186" width="168" height="168"/>`
+    : `<text x="480" y="270" dominant-baseline="middle" text-anchor="middle" font-family="Arial, sans-serif"
+         font-size="${Math.max(8, size)}" font-weight="700" fill="#f4f7fc">${xml(label)}</text>`;
+  return new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+    <rect width="960" height="540" fill="#101a2a"/>${centerpiece}</svg>`, { headers: {
+    'content-type': 'image/svg+xml; charset=utf-8',
+    'cache-control': !logo && (path || promotion) ? 'public, max-age=60' : 'public, max-age=3600',
+    'content-security-policy': "default-src 'none'; img-src data:"
+  } });
 }
 
 export async function eventPoster(event, promotion, wide = false) {

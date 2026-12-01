@@ -1,14 +1,16 @@
-import { loadFixtures, eventPoster, matchupPoster, promotionArtwork, publicBadge } from './fixtures.js';
-import { filterBrokenPlaylists, rankStreams } from './stream-quality.js';
+import { loadFixtures, detailsBackground, eventPoster, matchupPoster, promotionArtwork, publicBadge } from './fixtures.js';
+import { rankStreams } from './stream-quality.js';
 import { classifyLanguage, streamLanguageAllowed } from './stream-language.js';
 import { catalogs, enabledCatalogs, sports } from '../docs/catalogs.js';
 
 const SPORTS = sports.map(([id, name]) => [id, name]);
 const SPORT_ICONS = Object.fromEntries(sports.map(([id, , icon]) => [id, icon]));
-const PROVIDER_LABELS = { NUVIO: 'Nuvio', HIGHFLY: 'HighFly', CNC: 'CNCVerse', PP: 'PenguPlay' };
+const PROVIDER_LABELS = {
+  NUVIO: 'Nuvio', CNC: 'CNCVerse', PP: 'PenguPlay',
+  STREMVERSE: 'StremVerse', NEBULA: 'Nebula Sports'
+};
 const PROVIDERS = [
   { key: 'NUVIO', env: 'NUVIO_MANIFEST_URL', catalog: 'nuvio_sports_live', type: 'tv' },
-  { key: 'HIGHFLY', env: 'HIGHFLY_MANIFEST_URL', catalog: 'sports_live', type: 'sport' },
   { key: 'CNC', env: 'CNC_MANIFEST_URL', catalog: 'cnc_SportzXLiveEvents_tv', type: 'tv' }
 ];
 const CNC_SD_CATALOG = /(?:^|\.)cnc_LIVEEVENTSSD_tv$/i;
@@ -21,7 +23,12 @@ function penguPlaySport(id) {
   const slug = /(?:^|\.)pp-live-([a-z_]+)$/.exec(id)?.[1];
   return slug && Object.hasOwn(PENGUPLAY_SPORTS, slug) ? PENGUPLAY_SPORTS[slug] : undefined;
 }
-const AIO_PROVIDERS = [...PROVIDERS, { key: 'PP', catalog: 'pp-live-now', type: 'tv' }];
+const AIO_PROVIDERS = [
+  ...PROVIDERS,
+  { key: 'PP', catalog: 'pp-live-now', type: 'tv' },
+  { key: 'STREMVERSE', catalog: 'stremverse_live_events', type: 'tv' },
+  { key: 'NEBULA', catalog: 'streamed-events-live-now', type: 'sports' }
+];
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, OPTIONS', 'access-control-allow-headers': 'Content-Type' };
 const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/&/g, ' and ').replace(/\b(fc|cf|sc|ac|bc|wfc|afc|club)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
 const cleanName = s => String(s ?? '').replace(/^\s*(?:🔴|🟢|🔜|✅|🏆)+\s*/, '').replace(/^LIVE\s*:\s*/i, '').trim();
@@ -103,10 +110,6 @@ function eventFrom(item, provider, filter = true, sportHint) {
     const poster = query(item.poster || '');
     const status = `${item.releaseInfo || ''} ${item.name || ''} ${item.description || ''}`.toLowerCase();
     live = /live/.test(status) && !/subscription expired|not live/.test(status) || poster.get('st') === 'live';
-  } else if (provider === 'HIGHFLY') {
-    const streamedEvent = id.startsWith('streamed:');
-    channel = id.startsWith('leaf:') || (!item.category && !streamedEvent);
-    live = !channel && (String(item.releaseInfo || '').toUpperCase() === 'LIVE' || streamedEvent);
   } else if (provider === 'CNC') {
     cnc = decodeCnc(id);
     const p = query(item.poster || cnc?.poster || '');
@@ -115,6 +118,10 @@ function eventFrom(item, provider, filter = true, sportHint) {
   } else if (provider === 'PP') {
     live = id.startsWith('pp-live:') && /^\s*(?:🔴\s*)?live\s*:/i.test(item.name);
     channel = Boolean(sportHint) && /^(?:[A-Z0-9+.-]+ )+(?:network|channel)(?:\s+(?:HD|FHD|UHD|4K))?$/i.test(cleanName(item.name));
+  } else if (provider === 'STREMVERSE') {
+    live = id.startsWith('stremevent_');
+  } else if (provider === 'NEBULA') {
+    live = id.startsWith('streamed:') && (item.isLive === true || /\blive\b/i.test(item.releaseInfo || ''));
   }
   if (!live || channel) return null;
   const title = cleanName(item.name || item.title || cnc?.title || cnc?.eventInfo?.eventName);
@@ -127,7 +134,9 @@ function eventFrom(item, provider, filter = true, sportHint) {
   if (!teamA && !teamB) return null;
   const detectedSport = sportFrom(item, provider, cnc);
   const sport = detectedSport === 'other' && sportHint ? sportHint : detectedSport;
-  const competition = competitionFrom(item, cnc);
+  const competition = competitionFrom(item, cnc) || (provider === 'NEBULA'
+    ? String(item.description || '').match(/^([^\r\n]+?)\s*·\s*Live now\b/i)?.[1]?.trim() || ''
+    : '');
   if (filter && !eligibleEvent(sport, item, cnc, competition)) return null;
   const eventKey = [sport, norm(teamA), norm(teamB)].sort().join('|');
   return {
@@ -325,7 +334,8 @@ function upcomingEvents({ fixtures, isUpcoming }, catalog, env) {
 }
 function findFixture(event, fixtures) {
   const matches = fixtures.filter(fixture => sameFixture(
-    event.provider === 'CNC' && event.sport === 'other' ? { ...event, sport: fixture.sport } : event,
+    ['CNC', 'STREMVERSE'].includes(event.provider) && event.sport === 'other'
+      ? { ...event, sport: fixture.sport } : event,
     fixture
   ));
   if (matches.length === 1) return matches[0];
@@ -359,7 +369,7 @@ async function allEvents(env, fixtureData = [], sport) {
     fixtureData
   ]);
   const events = results.flatMap(r => r.status === 'fulfilled' ? r.value.events : []);
-  const live = mergeEvents(events.flatMap(event => {
+  const live = mergeEvents(events.filter(event => event.provider !== 'STREMVERSE').flatMap(event => {
     const fixture = findFixture(event, fixtures);
     if (!fixture && event.provider === 'CNC' && event.sport === 'other' && !decodeCnc(event.id)) return [];
     const updated = fixture ? { ...event, ...fixture } : event;
@@ -369,6 +379,27 @@ async function allEvents(env, fixtureData = [], sport) {
     return eligibleEvent(updated.sport, classification, cnc, updated.competition)
       && (env.SPORTHUB_HIDE_COLLEGE_GAMES !== 'true' || !collegeGame(updated)) ? [updated] : [];
   }));
+  // StremVerse catalog cards can lack sport and status. Only add a standalone
+  // card when the scoreboard confirms the matchup is in progress.
+  const activeFixtures = fixtures.filter(fixture => !fixture.upcoming && /^live$/i.test(fixture.status || ''));
+  for (const event of events.filter(candidate => candidate.provider === 'STREMVERSE')) {
+    const matches = live.filter(match => sameFixture({ ...event, sport: match.sport }, match));
+    if (matches.length === 1) {
+      const match = matches[0];
+      if (!match.sourceIds.some(source => source.provider === event.provider && source.id === event.id)) {
+        match.sourceIds.push(...event.sourceIds);
+      }
+    } else if (!matches.length) {
+      const fixture = findFixture({ ...event, sport: 'other' }, activeFixtures);
+      if (fixture && eligibleEvent(fixture.sport, fixture, null, fixture.competition)
+          && (env.SPORTHUB_HIDE_COLLEGE_GAMES !== 'true' || !collegeGame(fixture))) {
+        live.push({
+          ...event, ...fixture,
+          description: cleanEventDescription(fixture.sport, fixture.competition, fixture.teamA, fixture.teamB)
+        });
+      }
+    }
+  }
   // SD entries can lack sport and live status. Use them as streams for corroborated live games.
   for (const candidate of results.flatMap(r => r.status === 'fulfilled' ? r.value.fallbackSources || [] : [])) {
     const exact = [];
@@ -400,7 +431,8 @@ function metaOf(e, origin, extension = 'svg') {
   const description = e.description || cleanEventDescription(e.sport, e.competition, e.teamA, e.teamB);
   return {
     id, type: 'tv', name: e.name || displayEventName('', e.teamA, e.teamB),
-    poster, posterShape: 'landscape', landscapePoster: poster, background: poster,
+    poster, posterShape: 'landscape', landscapePoster: poster,
+    background: !empty && origin ? `${origin}/artwork/background/${id}.${extension}` : poster,
     description: !e.upcoming && e.timeLabel ? `${description}\nScheduled start: ${e.timeLabel}` : description,
     releaseInfo: empty ? 'No games today' : e.upcoming ? e.timeLabel : 'LIVE NOW', genres: [sportName],
     cast: [e.teamA, e.teamB].filter(Boolean),
@@ -428,13 +460,31 @@ function isUsableStream(stream, preference) {
   return !!stream && !isPromo(stream) && !stream.externalUrl && !!(stream.url || stream.infoHash || stream.ytId)
     && streamLanguageAllowed(classifyLanguage(stream), preference);
 }
-async function sourceStreams(src, env, timeout) {
+async function sourceStreams(src, env, timeout, diagnostic) {
   const provider = AIO_PROVIDERS.find(p => p.key === src.provider);
   if (!provider) return [];
   const base = src.viaAio ? env.AIOSTREAMS_MANIFEST_URL : env[provider.env];
   if (!base) return [];
-  const data = await fetchJson(streamUrl(base, provider.type, src.id), timeout);
-  return arr(data.streams).filter(stream => isUsableStream(stream, env.SPORTHUB_STREAM_LANGUAGES));
+  try {
+    const data = await fetchJson(streamUrl(base, provider.type, src.id), timeout);
+    const raw = arr(data.streams);
+    const usable = raw.filter(stream => isUsableStream(stream, env.SPORTHUB_STREAM_LANGUAGES));
+    if (diagnostic) {
+      const notices = raw.filter(stream => stream?.externalUrl).map(stream =>
+        [stream.name, stream.title, stream.description].join(' '));
+      Object.assign(diagnostic, {
+        received: raw.length, urls: raw.filter(stream => stream?.url).length,
+        external: notices.length, usable: usable.length,
+        badGateway: notices.some(text => /\b502\b|bad gateway/i.test(text)),
+        timeout: notices.some(text => /time(?:d out|out)/i.test(text))
+      });
+    }
+    return usable;
+  } catch (error) {
+    if (diagnostic) diagnostic.error = /^HTTP \d{3}$/.test(error.message) ? error.message
+      : error.name === 'AbortError' ? 'timeout' : 'request failed';
+    throw error;
+  }
 }
 async function visibleLiveEvents(events, env, maxChecks = 12) {
   const other = events.filter(event => event.sport === 'other');
@@ -449,18 +499,18 @@ async function visibleLiveEvents(events, env, maxChecks = 12) {
   const visible = new Set(checked.filter(Boolean));
   return events.filter(event => event.sport !== 'other' || visible.has(event));
 }
-async function fetchStreams(sourceIds, env) {
-  const tasks = sourceIds.map(async src => {
-    const streams = await sourceStreams(src, env, 12000);
+async function fetchStreams(sourceIds, env, diagnostics) {
+  const tasks = sourceIds.map(async (src, index) => {
+    const streams = await sourceStreams(src, env, 12000, diagnostics?.[index]);
     return streams.map(stream => ({ stream, provider: PROVIDER_LABELS[src.provider], ...classifyLanguage(stream) }));
   });
   const settled = await Promise.allSettled(tasks);
   const candidates = settled.flatMap(r => r.status === 'fulfilled' ? r.value : []);
-  return rankStreams(await filterBrokenPlaylists(candidates));
+  return rankStreams(candidates);
 }
 function manifest(env = {}) {
   return {
-    id: 'community.sportshub.live', version: '0.3.0', name: 'SportsHub',
+    id: 'community.sportshub.live', version: '0.3.1', name: 'SportsHub',
     description: 'Live sports and today’s upcoming games, with configurable stream languages.',
     resources: ['catalog', 'meta', 'stream'], types: ['tv'], idPrefixes: ['sh_'],
     catalogs: enabledCatalogs(env.SPORTHUB_CATALOGS).map(({ id, name, extra }) => ({ type: 'tv', id, name, extra })),
@@ -483,9 +533,13 @@ export default {
       }
       return json(await providerDiagnostics(env), 200, { 'cache-control': 'no-store' });
     }
-    const artworkMatch = url.pathname.match(/^\/artwork\/(wide\/)?(sh_[\w-]+)\.svg$/);
+    const artworkMatch = url.pathname.match(/^\/artwork\/(?:(wide|background)\/)?(sh_[\w-]+)\.svg$/);
     if (artworkMatch) {
       const event = parseId(artworkMatch[2]);
+      if (artworkMatch[1] === 'background' && event && !isEmptySport(event)) {
+        const sportName = SPORTS.find(([id]) => id === event.sport)?.[1] || 'Other Sports';
+        return detailsBackground(event, sportName);
+      }
       if (isEmptySport(event)) {
         return matchupPoster({ empty: true, competition: emptySport(event.sport).competition }, Boolean(artworkMatch[1]));
       }
@@ -533,8 +587,10 @@ export default {
         const matches = (await allEvents(env, [payload], payload.sport)).filter(event => sameFixture(event, payload));
         if (matches.length === 1) sources = matches[0].sourceIds;
       }
-      const streams = await fetchStreams(sources, env);
-      return json({ streams, cacheMaxAge: 2, staleRevalidate: 0, staleError: 0 }, 200, { 'cache-control': 'no-store' });
+      const diagnostics = url.searchParams.has('diagnostics')
+        ? sources.map(source => ({ provider: PROVIDER_LABELS[source.provider] || 'Unavailable' })) : undefined;
+      const streams = await fetchStreams(sources, env, diagnostics);
+      return json({ streams, diagnostics, cacheMaxAge: 2, staleRevalidate: 0, staleError: 0 }, 200, { 'cache-control': 'no-store' });
     }
     return json({ error: 'Not found' }, 404);
   }

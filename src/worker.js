@@ -8,7 +8,7 @@ let init;
 export default {
   async fetch(request, env, context) {
     const url = new URL(request.url);
-    if (request.method !== 'GET' || !/^\/artwork\/(?:wide\/)?sh_[\w-]+\.png$/.test(url.pathname)) {
+    if (request.method !== 'GET' || !/^\/artwork\/(?:(?:wide|background)\/)?sh_[\w-]+\.png$/.test(url.pathname)) {
       return addon.fetch(request, env, {
         artworkExtension: 'png', metadataCache: globalThis.caches?.default,
         waitUntil: context?.waitUntil.bind(context)

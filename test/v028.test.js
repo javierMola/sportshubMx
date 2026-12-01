@@ -69,13 +69,13 @@ test('Rugby has its own row and Other Sports only lists live events with eligibl
   assert.equal((await get('playfy_highlights')).status, 404);
 });
 
-test('ranks resolution across addons before language and bitrate, with the addon in stream details', async t => {
+test('ranks verified playlists first, then resolution, language and bitrate', async t => {
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, 'https://stream.nuviosports.xyz/master.m3u8');
     assert.equal(options.redirect, 'manual');
     return new Response('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6000000,AVERAGE-BANDWIDTH=5200000,RESOLUTION=1920x1080\n1080.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720\n720.m3u8');
   });
-  const candidate = (name, language, url) => ({ stream: { name, url }, language, provider: 'HighFly' });
+  const candidate = (name, language, url) => ({ stream: { name, url }, language, provider: 'Nuvio' });
   const streams = await rankStreams([
     candidate('4K 10 Mbps', 'unknown', 'https://unknown.test/live.m3u8'),
     candidate('1080p 4 Mbps', 'english', 'https://unknown.test/live.m3u8'),
@@ -84,13 +84,35 @@ test('ranks resolution across addons before language and bitrate, with the addon
     candidate('Live', 'english', 'https://stream.nuviosports.xyz/master.m3u8')
   ]);
   assert.deepEqual(streams.map(stream => stream.name), [
+    'Up to 1080p · 5.2 Mbps avg · English · ⚡ Verified',
     '2160p · 10 Mbps reported · Language unverified',
-    'Up to 1080p · 5.2 Mbps avg · English',
     '1080p · 4 Mbps reported · English',
     '1080p · 9 Mbps reported · Language unverified',
     '720p · 8 Mbps reported · English'
   ]);
-  assert.equal(streams[1].description, 'Live\nAddon: HighFly');
+  assert.equal(streams[0].description, 'Live\nAddon: Nuvio');
+});
+
+test('checks the highest-quality playlists in batches until one passes', async t => {
+  const candidates = Array.from({ length: 13 }, (_, index) => ({
+    stream: {
+      height: index < 6 ? 1080 : 720,
+      bitrate: (13 - index) * 100000,
+      url: `https://stream.nuviosports.xyz/test-batch-${index}.m3u8`
+    },
+    provider: 'Nuvio', language: 'english'
+  }));
+  const requested = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    requested.push(url);
+    return url === candidates[7].stream.url
+      ? new Response('#EXTM3U\n#EXTINF:5,\nsegment.ts')
+      : new Response(null, { status: 404 });
+  });
+  const streams = await rankStreams([...candidates].reverse());
+  assert.deepEqual(requested, candidates.slice(0, 12).map(candidate => candidate.stream.url));
+  assert.deepEqual(streams.map(stream => stream.url), [candidates[7].stream.url, candidates[12].stream.url]);
+  assert.ok(streams[0].name.endsWith('⚡ Verified'));
 });
 
 test('root-level provider manifests resolve to a single-slash resource path', () => {
@@ -109,31 +131,76 @@ test('CNCVerse accepts opaque live event IDs and uses poster matchup fields', ()
 
 test('AIOStreams catalogs preserve provider routes through stream resolution', async t => {
   const catalogs = [
-    { type: 'sport', id: 'hash.sports_live' },
+    { type: 'tv', id: 'hash.nuvio_sports_live' },
     { type: 'tv', id: 'hash.pp-live-now' }
   ];
   t.mock.method(globalThis, 'fetch', async input => {
     const url = new URL(input);
     if (url.hostname !== 'aio.test') return Response.json({ events: [] });
     if (url.pathname.endsWith('/manifest.json')) return Response.json({ catalogs, resources: ['stream'] });
-    if (url.pathname.endsWith('/hash.sports_live.json')) return Response.json({ metas: [
-      { ...live('Bulls vs Celtics', 'basketball', 'League: NBA'), id: 'streamed:80' }
+    if (url.pathname.endsWith('/hash.nuvio_sports_live.json')) return Response.json({ metas: [
+      { ...live('Bulls vs Celtics', 'basketball', 'League: NBA'), id: 'nuvio:80' }
     ] });
     if (url.pathname.endsWith('/hash.pp-live-now.json')) return Response.json({ metas: [
       { ...live('Bulls vs Celtics', 'basketball', 'League: NBA'), id: 'pp-live:80' }
     ] });
-    assert.match(url.pathname, /\/private\/stream\/(?:sport\/streamed|tv\/pp-live)%3A80\.json$/);
+    assert.match(url.pathname, /\/private\/stream\/(?:tv\/nuvio|tv\/pp-live)%3A80\.json$/);
     return Response.json({ streams: [{ name: 'English', url: 'https://video.test/live.m3u8' }] });
   });
   const env = { AIOSTREAMS_MANIFEST_URL: 'https://aio.test/private/manifest.json' };
   const { metas } = await (await worker.fetch(new Request('https://x/catalog/tv/live_now.json'), env)).json();
   assert.equal(metas.length, 1);
   assert.deepEqual(parseId(metas[0].id).sources, [
-    { provider: 'HIGHFLY', id: 'streamed:80', viaAio: true },
+    { provider: 'NUVIO', id: 'nuvio:80', viaAio: true },
     { provider: 'PP', id: 'pp-live:80', viaAio: true }
   ]);
   const { streams } = await (await worker.fetch(new Request(`https://x/stream/tv/${metas[0].id}.json`), env)).json();
-  assert.deepEqual(streams.map(stream => stream.description.split('\n').at(-1)), ['Addon: HighFly', 'Addon: PenguPlay']);
+  assert.deepEqual(streams.map(stream => stream.description.split('\n').at(-1)), ['Addon: Nuvio', 'Addon: PenguPlay']);
+
+});
+
+test('hosted AIOStreams add-ons supplement matched events and exclude external notices', async t => {
+  const catalogs = [
+    { type: 'tv', id: 'hash.pp-live-now' },
+    { type: 'tv', id: 'hash.stremverse_live_events' },
+    { type: 'sports', id: 'hash.streamed-events-live-now' }
+  ];
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    if (url.hostname !== 'aio.test') return Response.json({ events: [] });
+    if (url.pathname.endsWith('/manifest.json')) return Response.json({ catalogs });
+    if (url.pathname.endsWith('/hash.pp-live-now.json')) return Response.json({ metas: [
+      { ...live('Bulls vs Celtics', 'basketball', 'League: NBA'), id: 'pp-live:80' }
+    ] });
+    if (url.pathname.endsWith('/hash.stremverse_live_events.json')) return Response.json({ metas: [
+      { name: 'Celtics vs Bulls', id: 'stremevent_80' },
+      { name: 'Unmatched Team vs Another Team', id: 'stremevent_81' }
+    ] });
+    if (url.pathname.endsWith('/hash.streamed-events-live-now.json')) return Response.json({ metas: [
+      { name: 'Bulls vs Celtics', id: 'streamed:sportzx-80', isLive: true, description: 'NBA · Live now' }
+    ] });
+    if (url.pathname.endsWith('/stream/sports/streamed%3Asportzx-80.json')) {
+      return Response.json({ streams: [{ name: 'Shared free manifest ended', externalUrl: 'https://nebula.test/configure' }] });
+    }
+    if (url.pathname.endsWith('/stream/tv/stremevent_80.json')) {
+      return Response.json({ streams: [{ name: 'English', url: 'https://video.test/stremverse.m3u8' }] });
+    }
+    return Response.json({ streams: [{ name: 'English', url: 'https://video.test/penguplay.m3u8' }] });
+  });
+  const env = { AIOSTREAMS_MANIFEST_URL: 'https://aio.test/private/manifest.json' };
+  const response = await worker.fetch(new Request('https://x/catalog/tv/live_now.json'), env);
+  const { metas } = await response.json();
+  assert.equal(metas.length, 1);
+  assert.deepEqual(parseId(metas[0].id).sources, [
+    { provider: 'PP', id: 'pp-live:80', viaAio: true },
+    { provider: 'NEBULA', id: 'streamed:sportzx-80', viaAio: true },
+    { provider: 'STREMVERSE', id: 'stremevent_80', viaAio: true }
+  ]);
+  const playback = await worker.fetch(new Request(`https://x/stream/tv/${metas[0].id}.json`), env);
+  const { streams } = await playback.json();
+  assert.deepEqual(streams.map(stream => stream.url), [
+    'https://video.test/penguplay.m3u8', 'https://video.test/stremverse.m3u8'
+  ]);
 });
 
 test('Upcoming Today falls back to scoreboard fixtures when the primary feed is throttled', async t => {
@@ -170,6 +237,10 @@ test('Upcoming Today includes tomorrow UTC games that start tonight in Toronto',
         headers: { 'content-type': 'image/png' }
       });
     }
+    if (url.hostname === 'a.espncdn.com') {
+      assert.equal(url.pathname, '/i/teamlogos/leagues/500/nba.png');
+      return new Response('league', { headers: { 'content-type': 'image/png' } });
+    }
     assert.equal(url.hostname, 'www.thesportsdb.com');
     const events = url.searchParams.get('d') === '2026-11-24' ? [
       fixture,
@@ -201,11 +272,17 @@ test('Upcoming Today includes tomorrow UTC games that start tonight in Toronto',
   assert.match(svg, /New York Knicks/);
   assert.match(svg, /base64,aG9tZQ==/);
   assert.match(svg, /base64,YXdheQ==/);
-  const wide = await (await worker.fetch(new Request(event.background), {})).text();
-  assert.match(wide, /viewBox="0 0 960 540"/);
-  assert.equal((wide.match(/<image /g) || []).length, 2);
+  assert.match(svg, /viewBox="0 0 960 540"/);
+  assert.equal((svg.match(/<image /g) || []).length, 2);
+  assert.notEqual(event.background, event.poster);
+  const background = await (await worker.fetch(new Request(event.background), {})).text();
+  assert.match(background, /viewBox="0 0 960 540"/);
+  assert.match(background, /base64,bGVhZ3Vl/);
+  assert.equal((background.match(/<image /g) || []).length, 1);
+  assert.doesNotMatch(background, /Boston Celtics|New York Knicks/);
   const { meta } = await (await worker.fetch(new Request(`https://x/meta/tv/${event.id}.json`), {})).json();
   assert.equal(meta.poster, event.poster);
+  assert.equal(meta.background, event.background);
   const { streams } = await (await worker.fetch(new Request(`https://x/stream/tv/${event.id}.json`), {})).json();
   assert.deepEqual(streams, []);
 });
@@ -232,18 +309,15 @@ test('provider diagnostics report coverage and failures without exposing configu
   t.mock.method(globalThis, 'fetch', async input => {
     const host = new URL(input).hostname;
     if (host === 'n.test') return Response.json({ metas: [{ id: 'channel_ch_example' }] });
-    if (host === 'h.test') return new Response(null, { status: 404 });
     return Response.json({ resources: [{ name: 'stream' }], catalogs: [{ id: 'sports' }] });
   });
   const response = await worker.fetch(new Request('https://x/diagnostics/providers.json'), {
     NUVIO_MANIFEST_URL: 'https://n.test/private/manifest.json',
-    HIGHFLY_MANIFEST_URL: 'https://h.test/private/manifest.json',
     AIOSTREAMS_MANIFEST_URL: 'https://aio.test/private/manifest.json'
   });
   assert.deepEqual(await response.json(), {
     providers: [
       { provider: 'Nuvio', status: 'ok', catalogEntries: 1, eligibleEvents: 0 },
-      { provider: 'HighFly', status: 'failed', upstreamStatus: 404 },
       { provider: 'CNCVerse', status: 'unconfigured' }
     ],
     aiostreams: { provider: 'AIOStreams', status: 'ok', advertisedCatalogs: 1, advertisesStreams: true }
@@ -266,7 +340,7 @@ test('tennis and motorsport tournament restrictions',()=>{assert.equal(eventFrom
 test('English and unknown stream candidates allowed but explicit non-English blocked',()=>{assert.equal(isUsableStream({name:'HD feed',url:'https://x/live.m3u8'}),true);assert.equal(isUsableStream({name:'Spanish',url:'https://x/live.m3u8'}),false);assert.equal(isUsableStream({name:'English',url:'https://x/live.m3u8'}),true)});
 test('verified English streams appear before clearly labeled unknown streams',async()=>{const original=globalThis.fetch;try{globalThis.fetch=async()=>Response.json({streams:[{name:'HD',url:'https://x/1.m3u8'},{name:'English HD',url:'https://x/2.m3u8'},{name:'Spanish HD',url:'https://x/3.m3u8'}]});const id=makeId({sourceIds:[{provider:'NUVIO',id:'abc'}]});const env={NUVIO_MANIFEST_URL:'https://x/token/manifest.json'};let body=await(await worker.fetch(new Request(`https://x/stream/tv/${id}.json`),env)).json();assert.deepEqual(body.streams.map(stream=>stream.name),["Quality unknown · Bitrate unknown · English","Quality unknown · Bitrate unknown · Language unverified"]);globalThis.fetch=async()=>Response.json({streams:[{name:'HD',url:'https://x/1.m3u8'},{name:'Spanish HD',url:'https://x/3.m3u8'}]});body=await(await worker.fetch(new Request(`https://x/stream/tv/${id}.json`),env)).json();assert.equal(body.streams.length,1);assert.match(body.streams[0].name,/Language unverified/)}finally{globalThis.fetch=original}});
 test('event IDs roundtrip',()=>assert.equal(parseId(makeId({sourceIds:[{provider:'NUVIO',id:'abc'}]})).sources[0].id,'abc'));
-test('catalog combines providers and returns only eligible events',async()=>{const original=globalThis.fetch;const calls=[];try{globalThis.fetch=async input=>{const path=new URL(input).pathname;if(path.endsWith('/eventsday.php')||path.endsWith('/scoreboard')||path==='/en/schedule')return Response.json({events:null});calls.push(path);if(path.includes('nuvio_sports_live'))return Response.json({metas:[live('Arsenal vs Chelsea','football','League: Premier League\nStatus: LIVE NOW'),live('Village FC vs Town FC','football')]});return Response.json({metas:[]})};const env={NUVIO_MANIFEST_URL:'https://n.test/token/manifest.json',HIGHFLY_MANIFEST_URL:'https://h.test/token/manifest.json',CNC_MANIFEST_URL:'https://c.test/token/manifest.json'};const body=await(await worker.fetch(new Request('https://x/catalog/tv/sport_soccer.json'),env)).json();assert.equal(body.metas.length,1);assert.equal(body.metas[0].name,'Arsenal vs Chelsea');assert.equal(calls.length,3)}finally{globalThis.fetch=original}});
+test('catalog combines providers and returns only eligible events',async()=>{const original=globalThis.fetch;const calls=[];try{globalThis.fetch=async input=>{const path=new URL(input).pathname;if(path.endsWith('/eventsday.php')||path.endsWith('/scoreboard')||path==='/en/schedule')return Response.json({events:null});calls.push(path);if(path.includes('nuvio_sports_live'))return Response.json({metas:[live('Arsenal vs Chelsea','football','League: Premier League\nStatus: LIVE NOW'),live('Village FC vs Town FC','football')]});return Response.json({metas:[]})};const env={NUVIO_MANIFEST_URL:'https://n.test/token/manifest.json',CNC_MANIFEST_URL:'https://c.test/token/manifest.json'};const body=await(await worker.fetch(new Request('https://x/catalog/tv/sport_soccer.json'),env)).json();assert.equal(body.metas.length,1);assert.equal(body.metas[0].name,'Arsenal vs Chelsea');assert.equal(calls.length,2)}finally{globalThis.fetch=original}});
 test('provider stream preserves playback hints',async()=>{const original=globalThis.fetch;try{globalThis.fetch=async()=>Response.json({streams:[{name:'English HD',url:'https://cdn.test/live.m3u8',behaviorHints:{notWebReady:true},proxyHeaders:{request:{Referer:'https://provider.test'}}}]});const id=makeId({sourceIds:[{provider:'NUVIO',id:'abc'}]});const body=await(await worker.fetch(new Request(`https://x/stream/tv/${id}.json`),{NUVIO_MANIFEST_URL:'https://n.test/token/manifest.json'})).json();assert.equal(body.streams[0].behaviorHints.notWebReady,true);assert.equal(body.streams[0].proxyHeaders.request.Referer,'https://provider.test')}finally{globalThis.fetch=original}});
 
 test('American football and basketball only major North American competitions',()=>{
@@ -305,7 +379,7 @@ test('CNCVerse Live Events SD supplies streams for corroborated live rugby games
   assert.match(streams[0].description, /Addon: CNCVerse/);
 });
 
-test('college scoreboards recover unlabeled HighFly games and PenguPlay sports supplement Live Now', async t => {
+test('college scoreboards recover unlabeled Nuvio games and PenguPlay sports supplement Live Now', async t => {
   t.mock.method(Date, 'now', () => Date.parse('2026-11-27T20:00:00Z'));
   t.mock.method(globalThis, 'fetch', async input => {
     const url = new URL(input);
@@ -324,14 +398,14 @@ test('college scoreboards recover unlabeled HighFly games and PenguPlay sports s
     }
     if (url.hostname !== 'aio.test') return Response.json({ events: [] });
     if (url.pathname.endsWith('/manifest.json')) return Response.json({ catalogs: [
-      { type: 'sport', id: 'hash.sports_live' },
+      { type: 'tv', id: 'hash.nuvio_sports_live' },
       { type: 'tv', id: 'hash.pp-live-now' },
       { type: 'tv', id: 'hash.pp-live-rugby' }
     ] });
-    if (url.pathname.endsWith('/hash.sports_live.json')) return Response.json({ metas: [
-      { id: 'streamed:akron', name: 'Akron vs Buffalo', category: 'american-football', releaseInfo: 'LIVE' },
-      { id: 'streamed:memphis', name: 'Memphis vs Wake Forest', category: 'basketball', releaseInfo: 'LIVE' },
-      { id: 'streamed:unrelated', name: 'Unlisted vs Teams', category: 'basketball', releaseInfo: 'LIVE' }
+    if (url.pathname.endsWith('/hash.nuvio_sports_live.json')) return Response.json({ metas: [
+      { id: 'nuvio:akron', name: 'Akron vs Buffalo', category: 'american-football', releaseInfo: 'LIVE' },
+      { id: 'nuvio:memphis', name: 'Memphis vs Wake Forest', category: 'basketball', releaseInfo: 'LIVE' },
+      { id: 'nuvio:unrelated', name: 'Unlisted vs Teams', category: 'basketball', releaseInfo: 'LIVE' }
     ] });
     if (url.pathname.endsWith('/hash.pp-live-now.json')) return Response.json({ metas: [] });
     if (url.pathname.endsWith('/hash.pp-live-rugby.json')) return Response.json({ metas: [
@@ -350,7 +424,7 @@ test('college scoreboards recover unlabeled HighFly games and PenguPlay sports s
   ]);
   for (const { meta, event } of games) {
     const { streams } = await get('/stream/tv/' + meta.id + '.json');
-    const addon = event.sport === 'rugby' ? 'PenguPlay' : 'HighFly';
+    const addon = event.sport === 'rugby' ? 'PenguPlay' : 'Nuvio';
     assert.equal(streams.length, 1);
     assert.ok(streams[0].description.includes('Addon: ' + addon));
   }
@@ -393,7 +467,7 @@ test('stream resolution drops clearly broken HLS while keeping uncertain and hea
   t.mock.method(globalThis, 'fetch', async (input, options) => {
     const { hostname, pathname } = new URL(input);
     if (hostname === 'provider.test') return Response.json({ streams: urls.map((url, i) => ({
-      name: 'English 1080p 6 Mbps', url,
+      name: i === 0 ? 'English 720p 3 Mbps' : 'English 1080p 6 Mbps', url,
       ...(i === 0 ? { behaviorHints: { proxyHeaders: { request: { Referer: referrer } } } } : {}),
       ...(i === 4 ? { behaviorHints: { proxyHeaders: { request: { Authorization: 'fixture' } } } } : {})
     })) });
@@ -408,10 +482,12 @@ test('stream resolution drops clearly broken HLS while keeping uncertain and hea
   const env = { NUVIO_MANIFEST_URL: 'https://provider.test/manifest.json' };
   const result = await (await worker.fetch(request, env)).json();
   assert.deepEqual(result.streams.map(stream => stream.url), [urls[0], urls[3], urls[4], urls[5]]);
-  assert.equal(requested.get(new URL(urls[0]).pathname).Referer, referrer);
+  assert.deepEqual(result.streams.map(stream => stream.name.endsWith(' · ⚡ Verified')), [true, false, false, false]);
+  assert.equal(new Headers(requested.get(new URL(urls[0]).pathname)).get('referer'), referrer);
   assert.equal(requested.has(new URL(urls[4]).pathname), false);
   requested.clear();
   await worker.fetch(request, env);
+  assert.equal(requested.has(new URL(urls[0]).pathname), false);
   assert.equal(requested.has(new URL(urls[1]).pathname), false);
   assert.equal(requested.has(new URL(urls[5]).pathname), true);
 });
