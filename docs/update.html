@@ -42,6 +42,15 @@
           </ol>
         </details>
       </div>
+      <section aria-labelledby="optional-sources">
+        <h2 id="optional-sources">Add StremVerse and Nebula Sports after updating</h2>
+        <p>Open the AIOStreams sports configuration your Worker already uses. You can add either source to that configuration.</p>
+        <ol class="steps">
+          <li>Copy the <a href="https://stremverse1.alwaysdata.net/manifest.json">StremVerse manifest URL</a>, or open <a href="https://sports.nebulapro.xyz/sports">Nebula Sports</a> and copy the manifest generated for your setup.</li>
+          <li>In AIOStreams, go to <strong>Addons → Add by URL</strong> (or <strong>Custom addon</strong>), paste each manifest you want to use, and save the existing configuration.</li>
+          <li>If AIOStreams gives you a different manifest URL for the saved configuration, update the <code>AIOSTREAMS_MANIFEST_URL</code> secret on your existing Worker. Then reopen SportsHub in Nuvio using the same install link.</li>
+        </ol>
+      </section>
     </div>
   </main>
 </body>
