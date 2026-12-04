@@ -51,37 +51,15 @@
       </section>
 
       <section data-step="1" aria-labelledby="deploy-title" hidden>
-        <h2 id="deploy-title" tabindex="-1">Put your copy of SportsHub online</h2>
-        <p>Cloudflare calls your hosted copy a <strong>Worker</strong>. You can use Cloudflare’s free plan and the web address it gives you.</p>
+        <h2 id="deploy-title" tabindex="-1">Choose what to show in Nuvio</h2>
         <fieldset class="choices extra-sports">
           <legend>Extra sports rows</legend>
           <div id="extra-sports" class="choices"></div>
           <small>These start on. Turning one off also hides those events from Live Now and Upcoming Today.</small>
         </fieldset>
-        <details class="catalog-preview" open>
-          <summary id="catalog-preview-title">Catalog rows included in your setup</summary>
-          <ul id="catalog-preview-list" aria-labelledby="catalog-preview-title"></ul>
-        </details>
-        <p id="custom-deploy" hidden>After your copy is online, open it in Cloudflare and go to <strong>Settings → Variables and Secrets</strong>. Add <code>SPORTHUB_CATALOGS</code> as a <strong>Text</strong> setting, paste the value below, then save and deploy.</p>
-        <div id="catalog-value-wrap" class="copy-box" hidden>
-          <label for="catalog-value">Catalog settings for Cloudflare</label>
-          <input id="catalog-value" readonly>
-          <button class="secondary" type="button" data-copy="catalogs">Copy catalog settings</button>
-        </div>
-        <a id="open-cloudflare" class="primary cta" href="https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Freelhumann-glitch%2Fsportshub" target="_blank" rel="noopener noreferrer">Open Cloudflare setup ↗</a>
-        <ol class="steps">
-          <li><strong>Sign in or create a free Cloudflare account.</strong> If Cloudflare asks you to connect GitHub, sign in to GitHub and follow the prompts. This lets Cloudflare copy the SportsHub code and set it up for you.</li>
-          <li><strong>Name your copy.</strong> In the <strong>Worker name</strong> box, keep the suggested name if it’s available. If Cloudflare asks for a different name, try <code>my-sportshub</code>. This name becomes the first part of your SportsHub web address.</li>
-          <li><strong>Connect AIOStreams.</strong> Paste the manifest URL from step 1 into <code>AIOSTREAMS_MANIFEST_URL</code>. Select <strong>Deploy</strong> to put your copy online. If the field doesn’t appear, follow the instructions below once the copy is online.</li>
-          <li><strong>Copy your new SportsHub address.</strong> When Cloudflare finishes, look for a link ending in <code>.workers.dev</code>, such as <code>https://my-sportshub.example.workers.dev</code>. Bring that address back here and select <strong>Continue to Nuvio</strong>.</li>
-        </ol>
-        <details>
-          <summary>I didn’t see a box for my AIOStreams link</summary>
-          <p>In Cloudflare, open <strong>Workers &amp; Pages</strong> and select the copy you just named. Go to <strong>Settings → Variables and Secrets</strong> and choose <strong>Add</strong>. Set the type to <strong>Secret</strong>, enter <code>AIOSTREAMS_MANIFEST_URL</code> as the name, and paste your AIOStreams manifest URL as the value. Save and deploy the change.</p>
-        </details>
-        <details id="custom-preferences">
-          <summary>Optional settings for catalog rows and stream languages</summary>
-          <p>You can skip this section. SportsHub starts with the standard rows and prefers English streams.</p>
+        <details id="custom-preferences" open>
+          <summary>Catalog and language choices</summary>
+          <p>Keep the defaults or change what you want to see. SportsHub starts with the standard rows and prefers English streams.</p>
           <fieldset class="choices">
           <legend>Do you want to use the standard catalogs?</legend>
           <label><input type="radio" name="catalog-mode" value="standard" checked> Yes, use the standard catalogs</label>
@@ -112,6 +90,29 @@
           <input id="language-value" readonly>
           <button class="secondary" type="button" data-copy="language">Copy language value</button>
           </div>
+        </details>
+        <details class="catalog-preview" open>
+          <summary id="catalog-preview-title">Catalog rows included in your setup</summary>
+          <ul id="catalog-preview-list" aria-labelledby="catalog-preview-title"></ul>
+        </details>
+        <p id="custom-deploy" hidden>After your copy is online, open it in Cloudflare and go to <strong>Settings → Variables and Secrets</strong>. Add <code>SPORTHUB_CATALOGS</code> as a <strong>Text</strong> setting, paste the value below, then save and deploy.</p>
+        <div id="catalog-value-wrap" class="copy-box" hidden>
+          <label for="catalog-value">Catalog settings for Cloudflare</label>
+          <input id="catalog-value" readonly>
+          <button class="secondary" type="button" data-copy="catalogs">Copy catalog settings</button>
+        </div>
+        <h3>Put your copy of SportsHub online</h3>
+        <p>Cloudflare calls your hosted copy a <strong>Worker</strong>. You can use Cloudflare’s free plan and the web address it gives you.</p>
+        <a id="open-cloudflare" class="primary cta" href="https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Freelhumann-glitch%2Fsportshub" target="_blank" rel="noopener noreferrer">Open Cloudflare setup ↗</a>
+        <ol class="steps">
+          <li><strong>Sign in or create a free Cloudflare account.</strong> If Cloudflare asks you to connect GitHub, sign in to GitHub and follow the prompts. This lets Cloudflare copy the SportsHub code and set it up for you.</li>
+          <li><strong>Name your copy.</strong> In the <strong>Worker name</strong> box, keep the suggested name if it’s available. If Cloudflare asks for a different name, try <code>my-sportshub</code>. This name becomes the first part of your SportsHub web address.</li>
+          <li><strong>Connect AIOStreams.</strong> Paste the manifest URL from step 1 into <code>AIOSTREAMS_MANIFEST_URL</code>. Select <strong>Deploy</strong> to put your copy online. If the field doesn’t appear, follow the instructions below once the copy is online.</li>
+          <li><strong>Copy your new SportsHub address.</strong> When Cloudflare finishes, look for a link ending in <code>.workers.dev</code>, such as <code>https://my-sportshub.example.workers.dev</code>. Bring that address back here and select <strong>Continue to Nuvio</strong>.</li>
+        </ol>
+        <details>
+          <summary>I didn’t see a box for my AIOStreams link</summary>
+          <p>In Cloudflare, open <strong>Workers &amp; Pages</strong> and select the copy you just named. Go to <strong>Settings → Variables and Secrets</strong> and choose <strong>Add</strong>. Set the type to <strong>Secret</strong>, enter <code>AIOSTREAMS_MANIFEST_URL</code> as the name, and paste your AIOStreams manifest URL as the value. Save and deploy the change.</p>
         </details>
       </section>
       <section data-step="2" aria-labelledby="install-title" hidden>
