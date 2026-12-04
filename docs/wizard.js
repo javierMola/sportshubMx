@@ -45,6 +45,7 @@ function refresh() {
   $('#language-value').value = codes.join(',');
   $('#back').hidden = step === 0;
   $('#next').hidden = step === sections.length - 1;
+  $('#next').textContent = step === 0 ? 'Continue to Cloudflare' : 'Continue to Nuvio';
   sections.forEach((section, index) => { section.hidden = index !== step; });
   progress.forEach((item, index) => {
     if (index === step) item.setAttribute('aria-current', 'step');
@@ -56,11 +57,13 @@ function move(delta) {
   notice.textContent = '';
   if (delta > 0 && step === 1 && custom() && !selected(choices).length) {
     notice.textContent = 'Select at least one catalog to continue.';
+    $('#custom-preferences').open = true;
     choices.querySelector('input').focus();
     return;
   }
   if (delta > 0 && step === 1 && checked('language') === 'selected' && !selected(languageOptions).length) {
     notice.textContent = 'Select at least one language to continue.';
+    $('#custom-preferences').open = true;
     languageOptions.querySelector('input').focus();
     return;
   }
@@ -71,7 +74,7 @@ function move(delta) {
 
 function manifestLink() {
   try {
-    const url = new URL($('#worker-url').value.trim());
+    const url = new URL($('#worker-url').value.trim().replace(/^(?![a-z]+:\/\/)/i, 'https://'));
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return '';
     const path = url.pathname.replace(/\/+$/, '');
     url.pathname = path.endsWith('/manifest.json') ? path : `${path}/manifest.json`;

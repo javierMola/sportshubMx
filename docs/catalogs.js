@@ -3,7 +3,7 @@ export const sports = [
   ['basketball', 'Basketball', '🏀'], ['hockey', 'Hockey', '🏒'],
   ['baseball', 'Baseball', '⚾'], ['mma', 'Combat Sports', '🥊'],
   ['tennis', 'Tennis', '🎾'], ['motorsport', 'Motorsport', '🏎️'],
-  ['rugby', 'Rugby', '🏉'], ['other', 'Other Sports', '🏅']
+  ['rugby', 'Rugby', '🏉'], ['cricket', 'Cricket', '🏏'], ['other', 'Other Sports', '🏅']
 ];
 
 export const catalogs = [
