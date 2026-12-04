@@ -6,7 +6,7 @@
   <meta name="description" content="Set up SportsHub with your own sports addons and Cloudflare account.">
   <title>SportsHub Setup</title>
   <link rel="stylesheet" href="wizard.css?v=0.4.0">
-  <script type="module" src="wizard.js?v=0.4.0"></script>
+  <script type="module" src="wizard.js?v=plain-setup"></script>
 </head>
 <body>
   <main>
@@ -15,21 +15,22 @@
       <a href="https://github.com/reelhumann-glitch/sportshub">GitHub ↗</a>
     </header>
     <h1>Set up SportsHub</h1>
-    <p>Already have SportsHub? <a href="./update.html">Update your existing Worker</a>.</p>
+    <p>Cloudflare runs your copy of SportsHub and gives it a link you can add to Nuvio.</p>
+    <p>Already installed? <a href="./update.html">Update SportsHub</a>.</p>
     <nav aria-label="Setup progress">
       <ol id="progress">
-        <li aria-current="step">1. Get your manifest</li><li>2. Deploy SportsHub</li><li>3. Add to Nuvio</li>
+        <li aria-current="step">1. Copy your AIOStreams link</li><li>2. Set up Cloudflare</li><li>3. Add to Nuvio</li>
       </ol>
     </nav>
     <div class="panel">
       <section data-step="0" aria-labelledby="sources-title">
-        <h2 id="sources-title" tabindex="-1">Get your AIOStreams manifest</h2>
+        <h2 id="sources-title" tabindex="-1">Copy your AIOStreams manifest link</h2>
+        <p>Save your sports configuration in AIOStreams and copy its <strong>manifest URL</strong>. Keep it handy. You’ll paste it into Cloudflare in step 2.</p>
         <fieldset class="choices">
-          <legend>Do you already have AIOStreams set up with your sports addons?</legend>
-          <label><input type="radio" name="source" value="existing" checked> Yes, I have AIOStreams set up with my sports addons</label>
-          <label><input type="radio" name="source" value="setup"> No, help me set up my sports addons</label>
+          <legend>Need the SportsHub AIOStreams template?</legend>
+          <label><input type="radio" name="source" value="existing" checked> I have my AIOStreams sports configuration</label>
+          <label><input type="radio" name="source" value="setup"> Show me the template and supported add-ons</label>
         </fieldset>
-        <p>Open your sports configuration in AIOStreams, save it, and copy its <strong>manifest URL</strong>. You’ll paste that URL into Cloudflare in the next step. One AIOStreams configuration can include multiple sports addons.</p>
         <div id="source-setup" hidden>
           <p>Choose any of these sources and copy its manifest URL. If the source has a setup page, save your settings there first.</p>
           <ul class="sources">
@@ -50,20 +51,22 @@
       </section>
 
       <section data-step="1" aria-labelledby="deploy-title" hidden>
-        <h2 id="deploy-title" tabindex="-1">Deploy to Cloudflare</h2>
-        <p>Use the standard catalogs and English-preferred streams to get started. You can customize them below.</p>
-        <a class="primary cta" href="https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Freelhumann-glitch%2Fsportshub" target="_blank" rel="noopener noreferrer">Deploy to Cloudflare ↗</a>
+        <h2 id="deploy-title" tabindex="-1">Put your copy of SportsHub online</h2>
+        <p>Cloudflare calls your hosted copy a <strong>Worker</strong>. You can use Cloudflare’s free plan and the web address it gives you.</p>
+        <a class="primary cta" href="https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Freelhumann-glitch%2Fsportshub" target="_blank" rel="noopener noreferrer">Open Cloudflare setup ↗</a>
         <ol class="steps">
-          <li>Open the deployment link, sign in to Cloudflare, and connect your GitHub account if prompted.</li>
-          <li>Choose a Worker name. Paste your AIOStreams manifest URL into <code>AIOSTREAMS_MANIFEST_URL</code> and select <strong>Deploy</strong>.</li>
-          <li>When deployment finishes, copy the Worker’s HTTPS address. Come back here and select <strong>Continue to Nuvio</strong>.</li>
+          <li><strong>Sign in or create a free Cloudflare account.</strong> If Cloudflare asks you to connect GitHub, sign in to GitHub and follow the prompts. This lets Cloudflare copy the SportsHub code and set it up for you.</li>
+          <li><strong>Name your copy.</strong> In the <strong>Worker name</strong> box, keep the suggested name if it’s available. If Cloudflare asks for a different name, try <code>my-sportshub</code>. This name becomes the first part of your SportsHub web address.</li>
+          <li><strong>Connect AIOStreams.</strong> Paste the manifest URL from step 1 into <code>AIOSTREAMS_MANIFEST_URL</code>. Select <strong>Deploy</strong> to put your copy online. If the field doesn’t appear, follow the instructions below once the copy is online.</li>
+          <li><strong>Copy your new SportsHub address.</strong> When Cloudflare finishes, look for a link ending in <code>.workers.dev</code>, such as <code>https://my-sportshub.example.workers.dev</code>. Bring that address back here and select <strong>Continue to Nuvio</strong>.</li>
         </ol>
         <details>
-          <summary>Cloudflare didn’t ask for the manifest URL</summary>
-          <p>Open your Worker in Cloudflare, go to <strong>Settings → Variables and Secrets</strong>, and add <code>AIOSTREAMS_MANIFEST_URL</code> as a <strong>Secret</strong>. Paste the AIOStreams manifest URL as its value and deploy the change.</p>
+          <summary>I didn’t see a box for my AIOStreams link</summary>
+          <p>In Cloudflare, open <strong>Workers &amp; Pages</strong> and select the copy you just named. Go to <strong>Settings → Variables and Secrets</strong> and choose <strong>Add</strong>. Set the type to <strong>Secret</strong>, enter <code>AIOSTREAMS_MANIFEST_URL</code> as the name, and paste your AIOStreams manifest URL as the value. Save and deploy the change.</p>
         </details>
         <details id="custom-preferences">
-          <summary>Optional: customize catalogs or stream languages</summary>
+          <summary>Optional settings for catalog rows and stream languages</summary>
+          <p>You can skip this section. SportsHub starts with the standard rows and prefers English streams.</p>
           <fieldset class="choices">
           <legend>Do you want to use the standard catalogs?</legend>
           <label><input type="radio" name="catalog-mode" value="standard" checked> Yes, use the standard catalogs</label>
@@ -104,9 +107,13 @@
       </section>
       <section data-step="2" aria-labelledby="install-title" hidden>
         <h2 id="install-title" tabindex="-1">Install in Nuvio</h2>
-        <p>Paste the Worker address below and copy the install link. You can find the address under <strong>Workers &amp; Pages → your Worker → Settings → Domains &amp; Routes</strong> in Cloudflare.</p>
+        <p>Paste the new SportsHub address you copied from Cloudflare. This is the address ending in <code>.workers.dev</code>. The wizard adds <code>/manifest.json</code> and gives you the link to install.</p>
+        <details>
+          <summary>Where do I find my SportsHub address?</summary>
+          <p>In Cloudflare, open <strong>Workers &amp; Pages</strong> and select the copy you named in step 2. Copy the address shown in <strong>Settings → Domains &amp; Routes</strong>.</p>
+        </details>
         <div class="copy-box">
-          <label for="worker-url">Your Worker address</label>
+          <label for="worker-url">Your SportsHub address from Cloudflare</label>
           <input id="worker-url" type="url" placeholder="https://sportshub-addon.example.workers.dev" autocomplete="off">
           <button class="secondary" type="button" data-copy="manifest">Copy install link</button>
           <output id="manifest-preview" for="worker-url"></output>
@@ -120,7 +127,6 @@
         <button type="button" id="next" class="primary">Continue</button>
       </div>
     </div>
-    <footer>Enter addon manifest URLs in AIOStreams and your AIOStreams manifest URL in Cloudflare.</footer>
   </main>
 </body>
 </html>

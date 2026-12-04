@@ -86,7 +86,7 @@ function manifestLink() {
 
 async function copy(text, message) {
   if (!text) {
-    notice.textContent = 'Enter the HTTPS address of your Cloudflare Worker first.';
+    notice.textContent = 'Paste the SportsHub address you copied from Cloudflare. It usually ends in .workers.dev.';
     return;
   }
   try {
