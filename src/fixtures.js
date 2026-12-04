@@ -1,4 +1,5 @@
 import { fetchApiSports, fetchPwhl } from './metadata-sources.js';
+import { enabledCatalogs } from '../docs/catalogs.js';
 
 const TIME_ZONE = 'America/Toronto';
 const FIXTURE_SPORTS = [
@@ -105,10 +106,13 @@ async function fetchPostedSchedules(diagnostics) {
   return pages.flatMap(page => page.status === 'fulfilled' ? page.value : []);
 }
 
-async function scoreboardFixtures(date, fetchJson) {
+async function scoreboardFixtures(date, fetchJson, includeLowerSoccer) {
   const day = date.replaceAll('-', '');
   const adjacentDay = offset => new Date(Date.parse(date) + offset * 86400000).toISOString().slice(0, 10).replaceAll('-', '');
-  const results = await Promise.allSettled(SCOREBOARDS.map(async ([path, category, competition, group]) => {
+  const feeds = includeLowerSoccer
+    ? [...SCOREBOARDS, ['soccer/eng.2', 'Soccer', 'English League Championship']]
+    : SCOREBOARDS;
+  const results = await Promise.allSettled(feeds.map(async ([path, category, competition, group]) => {
     const dates = category === 'Motorsport' ? `${adjacentDay(-3)}-${adjacentDay(1)}`
       : category === 'MMA' ? `${day}-${adjacentDay(1)}` : day;
     const params = new URLSearchParams({ dates });
@@ -188,7 +192,7 @@ async function motoGpFixtures(date, fetchJson, options) {
   });
 }
 
-async function sportsDbSchedules(queries, fetchJson, { now, cache, origin, waitUntil, settingsHash }) {
+async function sportsDbSchedules(queries, fetchJson, { now, cache, origin, waitUntil, settingsHash, requestBudget }) {
   const key = cache && origin && new Request(new URL(`/.sportshub-cache/sportsdb/v1/${settingsHash}`, origin));
   let previous;
   if (key) {
@@ -210,8 +214,10 @@ async function sportsDbSchedules(queries, fetchJson, { now, cache, origin, waitU
     results.set(id, { value: page.value, outcome: 'cached' });
     return false;
   }).sort((a, b) => (pages[a.id]?.attemptedAt || 0) - (pages[b.id]?.attemptedAt || 0));
-  for (let offset = 0; offset < pending.length && retryAt <= now; offset += 5) {
-    const batch = pending.slice(offset, offset + 5);
+  // Leave room for the scoreboard, MotoGP, and posted schedule requests.
+  const batchBudget = Math.min(pending.length, requestBudget);
+  for (let offset = 0; offset < batchBudget && retryAt <= now; offset += 5) {
+    const batch = pending.slice(offset, Math.min(offset + 5, batchBudget));
     const settled = await Promise.allSettled(batch.map(async ({ url }) => {
       const value = await fetchJson(url, 8000, cacheOptions);
       if (!value || !(value.events === null || Array.isArray(value.events))) throw new Error('Invalid fixture page');
@@ -246,7 +252,13 @@ async function metadataSnapshot(env, fetchJson, date, now, previous, scheduleCac
   const midnight = Date.parse(`${date}T00:00:00Z`);
   const key = encodeURIComponent(env.THESPORTSDB_API_KEY || '123');
   const apiKey = env.API_SPORTS_KEY?.trim();
-  const sports = FIXTURE_SPORTS
+  const available = new Set(enabledCatalogs(env.SPORTHUB_CATALOGS).map(row => row.id));
+  const includeLowerSoccer = available.has('sport_soccer_lower');
+  const sports = [
+    ...FIXTURE_SPORTS,
+    ...(available.has('sport_winter') ? ['Skiing'] : []),
+    ...(available.has('sport_extreme') ? ['Extreme Sports'] : [])
+  ]
     .filter(sport => !apiKey || !['Soccer', 'Ice Hockey'].includes(sport));
   const queries = [0, 1].flatMap(offset => {
     const utcDate = new Date(midnight + offset * 86400000).toISOString().slice(0, 10);
@@ -258,8 +270,8 @@ async function metadataSnapshot(env, fetchJson, date, now, previous, scheduleCac
   });
   const reuseApi = apiKey && previous?.apiSportsAt > now - minutes(60);
   const [results, scoreboards, pwhl, api, motoGp] = await Promise.all([
-    sportsDbSchedules(queries, fetchJson, scheduleCache),
-    scoreboardFixtures(date, fetchJson),
+    sportsDbSchedules(queries, fetchJson, { ...scheduleCache, requestBudget: (apiKey ? 20 : 24) - Number(includeLowerSoccer) }),
+    scoreboardFixtures(date, fetchJson, includeLowerSoccer),
     fetchPwhl().then(rows => ({ rows, failed: false }), () => ({ rows: [], failed: true })),
     reuseApi ? null : fetchApiSports(apiKey, date),
     motoGpFixtures(date, fetchJson, scheduleCache).then(rows => ({ rows }), () => ({ rows: [], failed: true }))
@@ -318,7 +330,9 @@ export async function loadFixtures(env, fetchJson, {
   let settingsHash;
   let previous;
   if (cache && origin) {
-    const settings = JSON.stringify([env.THESPORTSDB_API_KEY || '', env.API_SPORTS_KEY || '']);
+    const rows = enabledCatalogs(env.SPORTHUB_CATALOGS);
+    const settings = JSON.stringify([env.THESPORTSDB_API_KEY || '', env.API_SPORTS_KEY || '',
+      rows.filter(row => row.extraSport).map(row => row.id)]);
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(settings)));
     settingsHash = [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
     cacheKey = new Request(new URL(`/.sportshub-cache/fixtures/v3/${date}/full/${settingsHash}`, origin));
@@ -393,7 +407,9 @@ const SCOREBOARD_THEMES = {
   motorsport: ['Motorsport', '#f6ce78', '<path d="M11 59V8m3 1 9-2 9 2 9 3 9-1 9-2v36l-9 2-9 1-9-3-9-2-9 2Z"/><path d="M14 9l9 -2v9l-9 2ZM14 27l9 -2v9l-9 2ZM23 16l9 2v9l-9 -2ZM23 34l9 2v9l-9 -2ZM32 9l9 3v9l-9 -3ZM32 27l9 3v9l-9 -3ZM41 21l9 -1v9l-9 1ZM41 39l9 -1v9l-9 1ZM50 11l9 -2v9l-9 2ZM50 29l9 -2v9l-9 2Z" fill="#101c2d" stroke="none"/>'],
   rugby: ['Rugby', '#d4eb83', '<path d="M6 39C9 20 25 5 47 6c6 0 11 5 11 12 0 21-15 38-37 40-10 1-17-4-15-19ZM9 49c14-9 27-24 43-40M12 28l23 24m-4-40 22 20"/>'],
   volleyball: ['Volleyball', '#62ddd5', '<circle cx="32" cy="32" r="27"/><clipPath id="volley"><circle cx="32" cy="32" r="26"/></clipPath><g clip-path="url(#volley)" stroke-width="2.3"><path transform="rotate(0 32 32)" d="M32 32C21 28 16 17 18 3m18 22C25 21 25 11 27 3m13 16C34 15 33 8 35 1"/><path transform="rotate(120 32 32)" d="M32 32C21 28 16 17 18 3m18 22C25 21 25 11 27 3m13 16C34 15 33 8 35 1"/><path transform="rotate(240 32 32)" d="M32 32C21 28 16 17 18 3m18 22C25 21 25 11 27 3m13 16C34 15 33 8 35 1"/></g>'],
-  other: ['Other Sports', '#b9c7e6', '<path d="M18 7h28v19c0 11-6 16-14 16s-14-5-14-16Zm0 5H7v8c0 8 7 13 14 13m25-21h11v8c0 8-7 13-14 13M32 42v12M19 57h26"/>']
+  other: ['Other Sports', '#b9c7e6', '<path d="M18 7h28v19c0 11-6 16-14 16s-14-5-14-16Zm0 5H7v8c0 8 7 13 14 13m25-21h11v8c0 8-7 13-14 13M32 42v12M19 57h26"/>'],
+  winter: ['Winter Sports', '#9acff0', '<path d="M5 40 22 15l11 16L44 10l15 25M12 52l38 9m-35-17 37 9m-19-8 13-11"/>'],
+  extreme: ['Extreme Sports', '#c6b2ee', '<path d="M7 28q0 10 10 10h30q10 0 10-10M16 49a5 5 0 1 0 10 0 5 5 0 0 0-10 0Zm22 0a5 5 0 1 0 10 0 5 5 0 0 0-10 0ZM19 38v6m26-6v6"/>']
 };
 
 const ADDITIONAL_SCOREBOARD_THEMES = [
@@ -409,9 +425,9 @@ const ADDITIONAL_SCOREBOARD_THEMES = [
 
 function staggeredTeamRow(name, badge, index) {
   const top = index === 0;
-  const x = top ? 905 : 55;
   const y = top ? 137 : 306;
   const logoX = top ? 48 : 754;
+  const x = top ? (badge ? 232 : 55) : (badge ? 728 : 905);
   const words = name.trim().split(/\s+/);
   let lines = [name];
   if (name.length > 15 && words.length > 1) {
@@ -428,7 +444,7 @@ function staggeredTeamRow(name, badge, index) {
   const size = Math.min(55, Math.floor(680 / (.63 * Math.max(...lines.map(line => line.length), 1))));
   const logo = badge ? `<rect x="${logoX}" y="${y}" width="158" height="144" rx="25" fill="#edf3f8"/>
     <image href="${badge}" x="${logoX + 12}" y="${y + 5}" width="134" height="134"/>` : '';
-  return `${logo}<text text-anchor="${top ? 'end' : 'start'}" font-size="${size}" fill="#f6f8fd">${lines.map((line, i) =>
+  return `${logo}<text text-anchor="${top ? 'start' : 'end'}" font-size="${size}" fill="#f6f8fd">${lines.map((line, i) =>
     `<tspan x="${x}" y="${y + 72 + size * (.32 + (i - (lines.length - 1) / 2) * 1.06)}">${xml(line)}</tspan>`).join('')}</text>`;
 }
 
@@ -436,7 +452,7 @@ export async function scoreboardPoster(event, matchup) {
   const category = [event.category, event.competition, event.name].join(' ');
   const theme = event.sport === 'mma' && /\bboxing\b|\bbkfc\b|bare[ -]knuckle/i.test(category) ? 'boxing'
     : event.sport === 'other' && /\bvolleyball\b/i.test(category) ? 'volleyball' : event.sport;
-  const additional = ['cricket', 'other'].includes(theme)
+  const additional = ['cricket', 'other', 'winter'].includes(theme)
     ? ADDITIONAL_SCOREBOARD_THEMES.find(entry => entry.pattern.test(`${theme} ${category}`))?.header : undefined;
   const [sport, color, icon] = additional || (Object.hasOwn(SCOREBOARD_THEMES, theme)
     ? SCOREBOARD_THEMES[theme] : SCOREBOARD_THEMES.other);

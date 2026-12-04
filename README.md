@@ -1,4 +1,4 @@
-# SportsHub 0.4.0
+# SportsHub 0.4.1
 
 SportsHub is a self-hosted sports addon for Nuvio that shows live games, upcoming fixtures, and matchup artwork. It uses one AIOStreams manifest URL. To use multiple sports addons, combine them in the same AIOStreams configuration.
 

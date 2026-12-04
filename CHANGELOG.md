@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Place team names directly beside their logos while keeping the larger badges on opposite sides of the card.
+- Add Lower Soccer Leagues, Winter Sports, and Extreme Sports to the standard lineup. The setup wizard previews the selected rows and lets users turn each of the three off.
+
 ## 0.4.0
 
 - Build every game catalog from schedules and scoreboards. Look up broadcasts when a game is opened.

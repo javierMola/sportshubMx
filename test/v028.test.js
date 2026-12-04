@@ -423,14 +423,15 @@ test('provider diagnostics report coverage and failures without exposing configu
   });
 });
 const live=(name,category,description='Status: LIVE NOW')=>({id:`nuvio_${name}`,name:`🔴 LIVE: ${name}`,genres:[category],poster:`https://x/match?cat=${category}&st=live`,releaseInfo:'LIVE',description,cast:name.split(' vs ')});
-test('exact final categories in user order',()=>assert.deepEqual(manifest().catalogs.map(c=>c.id),['live_now','upcoming_today','sport_soccer','sport_football','sport_basketball','sport_hockey','sport_baseball','sport_mma','sport_tennis','sport_motorsport','sport_rugby','sport_cricket','sport_other']));
+test('exact final categories in user order',()=>assert.deepEqual(manifest().catalogs.map(c=>c.id),['live_now','upcoming_today','sport_soccer','sport_football','sport_basketball','sport_hockey','sport_baseball','sport_mma','sport_tennis','sport_motorsport','sport_rugby','sport_cricket','sport_other','sport_winter','sport_extreme','sport_soccer_lower']));
 test('major soccer accepted and obscure soccer rejected',()=>{assert.equal(eventFrom(live('Arsenal vs Chelsea','football','League: Premier League\nStatus: LIVE NOW'),'NUVIO').sport,'soccer');assert.equal(eventFrom(live('Village FC vs Town FC','football'),'NUVIO'),null)});
 test('soccer requires a recognized competition, including in Live Now', () => {
-  for (const competition of ['Egyptian Premier League', 'Bundesliga 2', 'AFC Champions League', 'U17 World Cup', 'World Cup Qualifiers']) {
+  for (const competition of ['Egyptian Premier League', 'AFC Champions League', 'U17 World Cup', 'World Cup Qualifiers']) {
     assert.equal(eventFrom(live('Team A vs Team B', 'football', `League: ${competition}`), 'NUVIO'), null, competition);
   }
   assert.equal(eventFrom(live('Team A vs Team B', 'football', 'Watch Premier League coverage'), 'NUVIO'), null);
   assert.equal(eventFrom(live('Inter vs Arsenal', 'football', 'League: UEFA Champions League'), 'NUVIO')?.sport, 'soccer');
+  assert.equal(eventFrom(live('Team A vs Team B', 'football', 'League: Bundesliga 2'), 'NUVIO')?.sport, 'soccer');
 });
 test('cricket providers classify live fixtures as cricket',()=>assert.equal(eventFrom(live('India vs Australia','cricket','League: ICC Cricket World Cup'),'NUVIO').sport,'cricket'));
 
@@ -467,6 +468,36 @@ test('the seven additional sport themes render for Other Sports events', async (
     assert.equal(artwork.status, 200);
     assert.ok((await artwork.text()).includes(`>${category.toUpperCase()}</text>`), category);
   }
+});
+
+test('the standard extra sports have separate rows and opt-outs also apply to mixed rows', async t => {
+  const schedule = mockSchedule(t, [
+    scheduleFixture('premier', 'Arsenal vs Chelsea', 'Soccer', 'English Premier League'),
+    scheduleFixture('efl', 'Norwich vs Watford', 'Soccer', 'English League Championship'),
+    scheduleFixture('snow', 'World Cup Snowboard Cross', 'Skiing'),
+    scheduleFixture('bmx', 'BMX Freestyle Final', 'Extreme Sports', '', {
+      strTimestamp: '2026-11-24T00:30:00Z', strStatus: ''
+    })
+  ]);
+  const fetch = t.mock.method(globalThis, 'fetch', async input => schedule(new URL(input)));
+  const get = async (row, config) => {
+    const response = await worker.fetch(new Request(`https://x/catalog/tv/${row}.json`), {
+      SPORTHUB_CATALOGS: config, SPORTHUB_POSTED_SCHEDULES: 'false'
+    });
+    return { status: response.status, cards: (await response.json()).metas?.map(card => card.name) };
+  };
+  assert.deepEqual((await get('sport_soccer')).cards, ['Arsenal vs Chelsea']);
+  assert.deepEqual((await get('sport_soccer_lower')).cards, ['Norwich vs Watford']);
+  assert.deepEqual((await get('sport_winter')).cards, ['World Cup Snowboard Cross']);
+  assert.deepEqual((await get('sport_extreme')).cards, ['BMX Freestyle Final']);
+  assert.deepEqual((await get('live_now')).cards, ['Arsenal vs Chelsea', 'Norwich vs Watford', 'World Cup Snowboard Cross']);
+  assert.deepEqual((await get('upcoming_today')).cards, ['BMX Freestyle Final']);
+  assert.ok(fetch.mock.calls.some(({ arguments: [input] }) => new URL(input).searchParams.get('s') === 'Skiing'));
+  assert.ok(fetch.mock.calls.some(({ arguments: [input] }) => new URL(input).searchParams.get('s') === 'Extreme Sports'));
+  const restricted = 'live_now,upcoming_today,sport_soccer';
+  assert.deepEqual((await get('live_now', restricted)).cards, ['Arsenal vs Chelsea']);
+  assert.deepEqual((await get('upcoming_today', restricted)).cards, []);
+  assert.equal((await get('sport_winter', restricted)).status, 404);
 });
 test('WNBA and PWHL grouped by sport',()=>{assert.equal(eventFrom(live('Liberty vs Aces','basketball','League: WNBA'),'NUVIO').sport,'basketball');assert.equal(eventFrom(live('Toronto vs Montreal','hockey','League: PWHL'),'NUVIO').sport,'hockey')});
 test('Other Sports accepts volleyball',()=>assert.equal(eventFrom(live('Team A vs Team B','volleyball'),'NUVIO').sport,'other'));
@@ -596,7 +627,7 @@ test('landscape cards use scoreboard artwork while promotion logos remain availa
   assert.match(await (await worker.fetch(new Request(raceCard.background), {})).text(), /data:image\/png;base64,/);
 });
 
-test('scoreboard artwork staggers both team names when only one logo is available', async t => {
+test('scoreboard artwork places names beside available logos on opposite sides', async t => {
   t.mock.method(globalThis, 'fetch', async () =>
     new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { headers: { 'content-type': 'image/png' } }));
   const card = metaOf({
@@ -608,8 +639,8 @@ test('scoreboard artwork staggers both team names when only one logo is availabl
   assert.match(art, />VOLLEYBALL</);
   assert.equal(art.match(/<image /g)?.length, 1);
   assert.match(art, /<image [^>]*width="134" height="134"/);
-  assert.match(art, /<text text-anchor="end"[^>]*><tspan x="905"[^>]*>Stanford<\/tspan>/);
-  assert.match(art, /<text text-anchor="start"[^>]*><tspan x="55"[^>]*>Georgia<\/tspan><tspan x="55"[^>]*>Southern<\/tspan>/);
+  assert.match(art, /<text text-anchor="start"[^>]*><tspan x="232"[^>]*>Stanford<\/tspan>/);
+  assert.match(art, /<text text-anchor="end"[^>]*><tspan x="905"[^>]*>Georgia<\/tspan><tspan x="905"[^>]*>Southern<\/tspan>/);
 });
 
 test('stream resolution drops clearly broken HLS while keeping uncertain and header-protected feeds', async t => {

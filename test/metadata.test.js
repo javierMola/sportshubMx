@@ -13,6 +13,7 @@ test('fixture cache reuses the snapshot and retains fixtures after throttling', 
   };
   const now = Date.parse('2026-11-24T19:00:00Z');
   const options = { now, cache, origin: 'https://worker.test' };
+  const env = { SPORTHUB_CATALOGS: 'upcoming_today' };
   const requests = [];
   let throttled = false;
   async function fetchJson(url) {
@@ -23,28 +24,28 @@ test('fixture cache reuses the snapshot and retains fixtures after throttling', 
       idEvent: url, strTimestamp: '2026-11-25T00:00:00Z', strHomeTeam: 'Toronto'
     }] };
   }
-  const first = await loadFixtures({}, fetchJson, options);
+  const first = await loadFixtures(env, fetchJson, options);
   assert.equal(first.fixtures.filter(first.isUpcoming).length, 22);
   assert.equal(requests.length, 22);
-  const second = await loadFixtures({}, fetchJson, { ...options, now: now + 60000 });
+  const second = await loadFixtures(env, fetchJson, { ...options, now: now + 60000 });
   assert.equal(second.cached, true);
   assert.equal(requests.length, 22);
   throttled = true;
-  const third = await loadFixtures({}, fetchJson, { ...options, now: now + 660000 });
+  const third = await loadFixtures(env, fetchJson, { ...options, now: now + 660000 });
   assert.equal(third.cached, false);
   assert.deepEqual(third.requests, { cached: 22 });
   assert.equal(requests.length, 22);
-  const limited = await loadFixtures({}, fetchJson, { ...options, now: now + 22 * 60_000 });
+  const limited = await loadFixtures(env, fetchJson, { ...options, now: now + 22 * 60_000 });
   assert.equal(limited.usedStale, true);
   assert.deepEqual(limited.requests, { '429': 5, deferred: 17 });
   assert.equal(limited.fixtures.filter(limited.isUpcoming).length, 22);
   assert.equal(requests.length, 27);
-  const backingOff = await loadFixtures({}, fetchJson, { ...options, now: now + 33 * 60_000 });
+  const backingOff = await loadFixtures(env, fetchJson, { ...options, now: now + 33 * 60_000 });
   assert.deepEqual(backingOff.requests, { deferred: 22 });
   assert.equal(backingOff.fixtures.filter(backingOff.isUpcoming).length, 22);
   assert.equal(requests.length, 27);
   throttled = false;
-  const recovered = await loadFixtures({}, fetchJson, { ...options, now: now + 44 * 60_000 });
+  const recovered = await loadFixtures(env, fetchJson, { ...options, now: now + 44 * 60_000 });
   assert.deepEqual(recovered.requests, { ok: 22 });
   assert.equal(recovered.fixtures.filter(recovered.isUpcoming).length, 22);
   assert.equal(requests.length, 49);
