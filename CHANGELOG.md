@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.2
+
+- Sport-O-Hub gets a new name and wordmark.
+- The hosted beta generates a stable Nuvio install link from an AIOStreams manifest already configured with sports addons. Choose your rows and stream languages, and edit them anytime through your management link.
+- Live Now and Upcoming Today appear first. League rows are grouped by sport, college football is classified more accurately, and generic NFL TV channel listings are filtered out.
+- Optional rows and artwork cover Snooker, Darts, Cricket, Bowling, Volleyball, Golf, Cycling, and Boxing. Boxing sits under Combat Sports, and Winter Sports moves to More Sports with the separate FIS World Cup row retired.
+- Live stream checks can hide events with no playable streams and restore them when a stream appears. Confirmed sources carry over when provider catalogs change.
+- UFC matchup matching is more robust. Stream lookup checks all five supported addons, prioritizes the best available result from each, and detects more HLS resolutions while keeping streams with unknown quality.
+- Language settings support English preferred, English only, any language, and custom selections that can include unknown language.
+- Live Now can show confirmed events from a partial schedule, and stream lookup starts checking known sources sooner.
+
 ## 0.4.1
 
 - Place team names directly beside their logos while keeping the larger badges on opposite sides of the card.

@@ -6,11 +6,11 @@ import addon from './index.js';
 let init;
 
 export default {
-  async fetch(request, env, context) {
+  async fetch(request, env, context, { publicBase } = {}) {
     const url = new URL(request.url);
     if (request.method !== 'GET' || !/^\/artwork\/(?:(?:wide|background)\/)?sh_[\w-]+\.png$/.test(url.pathname)) {
       return addon.fetch(request, env, {
-        artworkExtension: 'png', metadataCache: globalThis.caches?.default,
+        artworkExtension: 'png', metadataCache: globalThis.caches?.default, publicBase,
         waitUntil: context?.waitUntil.bind(context)
       });
     }

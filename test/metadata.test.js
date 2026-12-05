@@ -52,6 +52,41 @@ test('fixture cache reuses the snapshot and retains fixtures after throttling', 
   assert.ok(!requests.slice(22, 27).includes(requests[27]));
 });
 
+test('fast fixture loading returns an initial pass and serves it during a full background refresh', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+  const entries = new Map();
+  const pending = [];
+  const cache = {
+    async match(request) { return entries.get(request.url)?.clone(); },
+    async put(request, response) { entries.set(request.url, response.clone()); }
+  };
+  const now = Date.parse('2026-11-24T19:00:00Z');
+  const options = { now, cache, origin: 'https://fast-worker.test', waitUntil: promise => pending.push(promise) };
+  const env = { SPORTHUB_FAST_RESPONSES: 'true', SPORTHUB_CATALOGS: 'live_now' };
+  let calls = 0;
+  const refresh = Promise.withResolvers();
+  const fetchJson = async url => {
+    if (!url.includes('thesportsdb.com')) return { events: [] };
+    if (++calls > 5) await refresh.promise;
+    return { events: [] };
+  };
+  const initial = await loadFixtures(env, fetchJson, options);
+  assert.equal(initial.partial, true);
+  assert.equal(calls, 5);
+  try {
+    const reused = await loadFixtures(env, fetchJson, { ...options, now: now + 1000 });
+    assert.equal(reused.cached, true);
+    assert.equal(reused.partial, true);
+  } finally {
+    refresh.resolve();
+  }
+  await Promise.all(pending);
+  const completed = await loadFixtures(env, fetchJson, { ...options, now: now + 2000 });
+  assert.equal(completed.cached, true);
+  assert.equal(completed.partial, undefined);
+  assert.ok(calls > 5);
+});
+
 test('posted pages share one snapshot and MotoGP keeps its calendar across fixture refreshes', async t => {
   const entries = new Map();
   const cache = {

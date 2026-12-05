@@ -1,14 +1,18 @@
-# SportsHub 0.4.1
+# Sport-O-Hub 0.4.2
 
-SportsHub is a self-hosted sports addon for Nuvio that shows live games, upcoming fixtures, and matchup artwork. It uses one AIOStreams manifest URL. To use multiple sports addons, combine them in the same AIOStreams configuration.
+![Sport-O-Hub](assets/sport-o-hub.png)
+
+Sport-O-Hub brings live games, upcoming fixtures, and matchup artwork to Nuvio. Start with an AIOStreams manifest already configured with sports addons.
+
+**[Try the hosted beta](https://sportshub-hosted-beta.sportshub-live.workers.dev/)** to choose your rows and stream languages and get a stable Nuvio install link.
 
 **[Start Setup →](https://reelhumann-glitch.github.io/sportshub/)**
 
-**[Update SportsHub →](https://reelhumann-glitch.github.io/sportshub/update.html)**
+**[Update Sport-O-Hub →](https://reelhumann-glitch.github.io/sportshub/update.html)**
 
 The wizard guides you through AIOStreams setup, optional catalog selection, Cloudflare deployment, and installation in Nuvio.
 
-See the [0.4.0 changelog](CHANGELOG.md) for schedule sources, cricket, game cards, and setup improvements.
+See the [0.4.2 changelog](CHANGELOG.md) and [hosted deployment instructions](hosted/README.md).
 
 <details>
 <summary>Manual browser setup and troubleshooting</summary>
@@ -20,8 +24,8 @@ See the [0.4.0 changelog](CHANGELOG.md) for schedule sources, cricket, game card
 1. Click **Deploy to Cloudflare**, connect your GitHub account, and choose a Worker name.
 2. Paste your configured AIOStreams manifest URL into `AIOSTREAMS_MANIFEST_URL` and click **Deploy**.
 3. For custom catalogs or language preferences, add the wizard’s `SPORTHUB_CATALOGS` or `SPORTHUB_STREAM_LANGUAGES` values under **Workers & Pages → Settings → Variables and Secrets** as text variables. Save and deploy your changes.
-4. Copy your Worker’s HTTPS address, append `/manifest.json`, and open it in your browser to check that it returns the SportsHub manifest.
-5. In Nuvio, open **Settings → Addons → Add Addon**, paste the SportsHub manifest URL, and install it. Open **Live Now** or **Upcoming Today** to check the setup.
+4. Copy your Worker’s HTTPS address, append `/manifest.json`, and open it in your browser to check that it returns the Sport-O-Hub manifest.
+5. In Nuvio, open **Settings → Addons → Add Addon**, paste the Sport-O-Hub manifest URL, and install it. Open **Live Now** or **Upcoming Today** to check the setup.
 
 ### Optional AIOStreams template
 
@@ -30,7 +34,7 @@ See the [0.4.0 changelog](CHANGELOG.md) for schedule sources, cricket, game card
 3. Start a fresh sports configuration, paste at least one configured addon manifest into its matching field, and save. The template supplies its own addon list and preserves upstream stream labels.
 4. Copy the new AIOStreams manifest URL into your Cloudflare `AIOSTREAMS_MANIFEST_URL` secret.
 
-The template offers Nuvio Live Sports, CNCVerse, PenguPlay, StremVerse, and Nebula Sports. SportsHub applies its own sport, league, language, and playback filters. Install the SportsHub manifest in Nuvio to see the curated catalogs.
+The template offers Nuvio Live Sports, CNCVerse, PenguPlay, StremVerse, and Nebula Sports. Sport-O-Hub applies its own sport, league, language, and playback filters. Install the Sport-O-Hub manifest in Nuvio to see the curated catalogs.
 
 If you see `JSON.parse: unexpected character at line 1 column 1`, check that your file opens as JSON beginning with `{`. GitHub's regular file preview is an HTML page. Use the raw link above to get the JSON.
 
@@ -61,26 +65,30 @@ Install dependencies with `npm ci`, sign into your own account with `npx wrangle
 
 ## Artwork and stream checks
 
-SportsHub advertises landscape cards. Team games use matchup artwork. Combat sports, motorsport, and other event-style listings use provider artwork when available, then a promotion logo or a generated title card. Card layout depends on your Nuvio client.
+Sport-O-Hub advertises landscape cards. Team games use matchup artwork. Combat sports, motorsport, and other event-style listings use provider artwork when available, then a promotion logo or a generated title card. Card layout depends on your Nuvio client.
 
-Game details use a separate background with a centered league or promotion logo. If a logo is unavailable, SportsHub centers the league or sport name.
+Game details use a separate background with a centered league or promotion logo. If a logo is unavailable, Sport-O-Hub centers the league or sport name.
 
-SportsHub checks HLS playlists on trusted hosts in parallel batches of six when you open a game. It prioritizes advertised resolution, then bitrate, and continues until a batch contains a verified stream, all eligible playlists have been checked, or it reaches 24 new checks. It caches verified and dead results for 30 seconds per Worker instance, lists verified playlists first, and drops URLs that return 404, 410, or non-playlist content. Unchecked and inconclusive streams stay available. Logo fallbacks are from Wikimedia Commons ([UFC](https://commons.wikimedia.org/wiki/File:UFC_Logo.svg), [WWE](https://commons.wikimedia.org/wiki/File:WWE_Official_Logo.svg), and [Formula 1](https://commons.wikimedia.org/wiki/File:Formula_One_logo.svg)).
+Sport-O-Hub lists verified HLS playlists first. Within each verification group, it puts streams with an identified language ahead of streams with an unknown language, then sorts by resolution and bitrate from highest to lowest. The default language setting gives English priority. The leading results include the best eligible stream from each available addon, followed by other unique streams.
+
+When you open a game, Sport-O-Hub checks HLS playlists on trusted hosts in batches of six using the same language and quality order. It works within a request budget. It caches verified and dead results for 30 seconds per Worker instance and drops URLs that return 404, 410, or non-playlist content. Unchecked and inconclusive streams stay available. Logo fallbacks are from Wikimedia Commons ([UFC](https://commons.wikimedia.org/wiki/File:UFC_Logo.svg), [WWE](https://commons.wikimedia.org/wiki/File:WWE_Official_Logo.svg), and [Formula 1](https://commons.wikimedia.org/wiki/File:Formula_One_logo.svg)).
 
 ## Sports metadata
 
-SportsHub uses the built-in public TheSportsDB key for fixture metadata. The [official PWHL schedule](https://www.thepwhl.com/en/schedule) works without a key and feeds Upcoming Today, Hockey, and the optional PWHL catalog.
+Sport-O-Hub uses the built-in public TheSportsDB key for fixture metadata. The [official PWHL schedule](https://www.thepwhl.com/en/schedule) works without a key and feeds Upcoming Today, Hockey, and the optional PWHL catalog.
 
-All catalogs are built from schedules and scoreboards. Cricket has its own catalog and also appears in Live Now and Upcoming Today when the schedule has eligible fixtures. Live Now requires a live status from a schedule source. SportsHub looks up matching AIOStreams entries and available streams when you open a game, so a scheduled game can appear before a stream is available.
+Sport-O-Hub shares a fixture snapshot across catalogs for 10 minutes at each Cloudflare edge location and can reuse up to six hours of recent fixtures when an upstream source fails. API-Sports data refreshes at most hourly per edge location when the cache is available. The artwork renderer can use team logos supplied by addons when a metadata logo is missing or fails to load.
+
+All catalogs are built from schedules and scoreboards. Cricket has its own catalog and also appears in Live Now and Upcoming Today when the schedule has eligible fixtures. Live Now shows confirmed live fixtures and includes recently started fixtures for up to 20 minutes while their status is still pending. Sport-O-Hub looks up matching AIOStreams entries and available streams when you open a game, so a scheduled game can appear before a stream is available.
+
+Self-hosted operators can set `SPORTHUB_CHECK_SCOREBOARD_STREAMS` and `SPORTHUB_CHECK_LIVE_ADDON_STREAMS` to `true` to check for playable streams before showing live listings. Set `SPORTHUB_HIDE_EMPTY_LEAGUES` to `true` to show league rows only when they have live or upcoming fixtures today. Set `SPORTHUB_FAST_RESPONSES` to `true` to enable the faster response paths.
 
 Upcoming Today includes posted rugby, volleyball, and combat listings from WhatSportsOn. Set `SPORTHUB_POSTED_SCHEDULES=false` to disable this supplemental source.
 
-SportsHub shares a fixture snapshot across catalogs for 10 minutes at each Cloudflare edge location and can reuse up to six hours of recent fixtures when an upstream source fails. API-Sports data refreshes at most hourly per edge location when the cache is available. The artwork renderer can use team logos supplied by addons when a metadata logo is missing or fails to load.
-
-Successful TheSportsDB pages are cached separately for 20 minutes. SportsHub fetches at most five pages at a time, pauses further TheSportsDB requests if a batch returns HTTP 429, and reuses recent pages during the pause. Fixture diagnostics count reused pages as `cached` and skipped requests as `deferred`.
+Successful TheSportsDB pages are cached separately for 20 minutes. Sport-O-Hub fetches at most five pages at a time, pauses further TheSportsDB requests if a batch returns HTTP 429, and reuses recent pages during the pause. Fixture diagnostics count reused pages as `cached` and skipped requests as `deferred`.
 
 - `/manifest.json` returns the install manifest.
-- `/diagnostics/providers.json` reports source catalog status without returning manifest URLs. Add `?diagnostics=1` to a SportsHub stream endpoint to see counts before playlist checks.
+- `/diagnostics/providers.json` reports source catalog status without returning manifest URLs. Add `?diagnostics=1` to a Sport-O-Hub stream endpoint to see counts before playlist checks.
 - `npm test` runs the local tests.
 
 For local development, copy `dev.vars.example` to `.dev.vars`, add your AIOStreams manifest URL, and run `npm run dev`. The included Atkinson Hyperlegible Next font license is in `assets/OFL.txt`.

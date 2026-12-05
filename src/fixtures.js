@@ -1,13 +1,18 @@
 import { fetchApiSports, fetchPwhl } from './metadata-sources.js';
-import { enabledCatalogs } from '../docs/catalogs.js';
+import { enabledCatalogs, optionalSports } from '../docs/catalogs.js';
 
 const TIME_ZONE = 'America/Toronto';
 const FIXTURE_SPORTS = [
   '', 'Soccer', 'Ice Hockey', 'Fighting', 'Boxing', 'Tennis', 'Motorsport', 'Rugby', 'Volleyball', 'Darts', 'Cricket'
 ];
+function extraFixtureSports(env) {
+  const enabled = new Set(enabledCatalogs(env.SPORTHUB_CATALOGS).map(row => row.sport));
+  return [...optionalSports, ['winter', 'Skiing'], ['extreme', 'Extreme Sports']]
+    .filter(([id, sport]) => enabled.has(id) && !FIXTURE_SPORTS.includes(sport)).map(([, sport]) => sport);
+}
 const SCOREBOARDS = [
   ['football/nfl', 'American Football', 'NFL'], ['basketball/nba', 'Basketball', 'NBA'],
-  ['football/college-football', 'American Football', 'NCAA Football', '80'],
+  ['football/college-football', 'American Football', 'NCAA Football', '90'],
   ['basketball/mens-college-basketball', 'Basketball', 'NCAA Basketball', '50'],
   ['basketball/wnba', 'Basketball', 'WNBA'], ['hockey/nhl', 'Ice Hockey', 'NHL'],
   ['baseball/mlb', 'Baseball', 'MLB'], ['soccer/eng.1', 'Soccer', 'Premier League'],
@@ -248,16 +253,13 @@ async function sportsDbSchedules(queries, fetchJson, { now, cache, origin, waitU
   });
 }
 
-async function metadataSnapshot(env, fetchJson, date, now, previous, scheduleCache) {
+async function metadataSnapshot(env, fetchJson, date, now, previous, scheduleCache, quick = false) {
   const midnight = Date.parse(`${date}T00:00:00Z`);
   const key = encodeURIComponent(env.THESPORTSDB_API_KEY || '123');
   const apiKey = env.API_SPORTS_KEY?.trim();
-  const available = new Set(enabledCatalogs(env.SPORTHUB_CATALOGS).map(row => row.id));
-  const includeLowerSoccer = available.has('sport_soccer_lower');
   const sports = [
     ...FIXTURE_SPORTS,
-    ...(available.has('sport_winter') ? ['Skiing'] : []),
-    ...(available.has('sport_extreme') ? ['Extreme Sports'] : [])
+    ...extraFixtureSports(env)
   ]
     .filter(sport => !apiKey || !['Soccer', 'Ice Hockey'].includes(sport));
   const queries = [0, 1].flatMap(offset => {
@@ -268,13 +270,18 @@ async function metadataSnapshot(env, fetchJson, date, now, previous, scheduleCac
       url: sport ? `${base}&s=${encodeURIComponent(sport)}` : base
     }));
   });
+  const includeLowerSoccer = enabledCatalogs(env.SPORTHUB_CATALOGS).some(row => row.group === 'lower_soccer');
   const reuseApi = apiKey && previous?.apiSportsAt > now - minutes(60);
+  const deadline = performance.now() + 2800;
+  const remaining = () => Math.max(1, Math.ceil(deadline - performance.now()));
+  const getJson = quick ? (url, timeout, cf) => fetchJson(url, Math.min(timeout || 8000, remaining()), cf) : fetchJson;
+  const get = quick ? (input, options) => fetch(input, { ...options, signal: AbortSignal.timeout(remaining()) }) : fetch;
   const [results, scoreboards, pwhl, api, motoGp] = await Promise.all([
-    sportsDbSchedules(queries, fetchJson, { ...scheduleCache, requestBudget: (apiKey ? 20 : 24) - Number(includeLowerSoccer) }),
-    scoreboardFixtures(date, fetchJson, includeLowerSoccer),
-    fetchPwhl().then(rows => ({ rows, failed: false }), () => ({ rows: [], failed: true })),
-    reuseApi ? null : fetchApiSports(apiKey, date),
-    motoGpFixtures(date, fetchJson, scheduleCache).then(rows => ({ rows }), () => ({ rows: [], failed: true }))
+    sportsDbSchedules(queries, getJson, { ...scheduleCache, requestBudget: quick ? 5 : (apiKey ? 20 : 24) - Number(includeLowerSoccer) }),
+    scoreboardFixtures(date, getJson, includeLowerSoccer),
+    fetchPwhl(get).then(rows => ({ rows, failed: false }), () => ({ rows: [], failed: true })),
+    reuseApi ? null : fetchApiSports(apiKey, date, get),
+    motoGpFixtures(date, getJson, scheduleCache).then(rows => ({ rows }), () => ({ rows: [], failed: true }))
   ]);
   const fixtures = new Map();
   const add = (fixture, provider, metadataAt = now) => {
@@ -313,6 +320,7 @@ async function metadataSnapshot(env, fetchJson, date, now, previous, scheduleCac
   return {
     fixtures: [...fixtures.values()],
     refreshedAt: now,
+    ...(quick ? { partial: true } : {}),
     apiSportsAt: apiKey ? (reuseApi ? previous.apiSportsAt : now) : undefined,
     usedStale: [...fixtures.values()].some(fixture => fixture.metadataAt < now),
     requests: results.reduce((counts, { outcome }) => {
@@ -322,6 +330,8 @@ async function metadataSnapshot(env, fetchJson, date, now, previous, scheduleCac
   };
 }
 
+const pendingFixtureRefreshes = new Set();
+
 export async function loadFixtures(env, fetchJson, {
   now = Date.now(), cache, origin, waitUntil
 } = {}) {
@@ -330,28 +340,39 @@ export async function loadFixtures(env, fetchJson, {
   let settingsHash;
   let previous;
   if (cache && origin) {
-    const rows = enabledCatalogs(env.SPORTHUB_CATALOGS);
-    const settings = JSON.stringify([env.THESPORTSDB_API_KEY || '', env.API_SPORTS_KEY || '',
-      rows.filter(row => row.extraSport).map(row => row.id)]);
+    const settings = JSON.stringify([env.THESPORTSDB_API_KEY || '', env.API_SPORTS_KEY || '', enabledCatalogs(env.SPORTHUB_CATALOGS).some(row => row.group === 'lower_soccer'), ...extraFixtureSports(env)]);
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(settings)));
     settingsHash = [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
-    cacheKey = new Request(new URL(`/.sportshub-cache/fixtures/v3/${date}/full/${settingsHash}`, origin));
+    cacheKey = new Request(new URL(`/.sportshub-cache/fixtures/v4/${date}/full/${settingsHash}`, origin));
     try {
       const response = await cache.match(cacheKey);
       if (response) previous = await response.json();
     } catch { /* The edge cache is best effort. */ }
   }
-  const cached = previous?.refreshedAt > now - minutes(10);
-  const snapshot = cached ? previous : await metadataSnapshot(env, fetchJson, date, now, previous, { cache, origin, waitUntil, now, settingsHash });
-  if (!cached && cacheKey) {
-    const saved = cache.put(cacheKey, Response.json(snapshot, {
-      headers: { 'cache-control': 'public, max-age=21600' }
-    })).catch(() => {});
-    if (waitUntil) waitUntil(saved);
-    else await saved;
+  const fast = env.SPORTHUB_FAST_RESPONSES === 'true' && cacheKey && waitUntil;
+  const fresh = previous?.refreshedAt > now - minutes(10) && !previous.partial;
+  const canReuse = fast && previous?.refreshedAt > now - minutes(30);
+  const build = async (quick, background = false) => {
+    const result = await metadataSnapshot(env, fetchJson, date, now, previous, { cache, origin, waitUntil, now, settingsHash }, quick);
+    if (cacheKey) {
+      const save = cache.put(cacheKey, Response.json(result, {
+        headers: { 'cache-control': 'public, max-age=21600' }
+      })).catch(() => {});
+      if (waitUntil && !quick && !background) waitUntil(save);
+      else await save;
+    }
+    return result;
+  };
+  let snapshot = previous;
+  if (!fresh && canReuse && !pendingFixtureRefreshes.has(cacheKey.url)) {
+    pendingFixtureRefreshes.add(cacheKey.url);
+    waitUntil(build(false, true).catch(() => {}).finally(() => pendingFixtureRefreshes.delete(cacheKey.url)));
+  } else if (!fresh && !canReuse) {
+    snapshot = await build(Boolean(fast));
   }
   return {
-    ...snapshot, cached,
+    ...snapshot, cached: Boolean(fresh || canReuse),
+    refreshing: Boolean(!fresh && canReuse),
     isUpcoming: fixture => fixture.start > now && localDate.format(fixture.start) === date
       && !/finished|completed|ended|after extra time|after penalties|^ft$|^live$/i.test(fixture.status)
   };
@@ -396,6 +417,12 @@ async function badgeData(value, promotion = false) {
 }
 
 const SCOREBOARD_THEMES = {
+  snooker: ['Snooker', '#79dfab', '<path d="M5 53 57 11"/><circle cx="24" cy="23" r="8"/><circle cx="43" cy="37" r="7"/><circle cx="53" cy="51" r="7"/><circle cx="34" cy="54" r="7"/>'],
+  darts: ['Darts', '#ffb1a9', '<circle cx="29" cy="35" r="24"/><circle cx="29" cy="35" r="16"/><circle cx="29" cy="35" r="7"/><path d="m29 35 25-25m-1 1 1-7 6 1 1 6-8 1"/>'],
+  cricket: ['Cricket', '#f1d487', '<path d="M10 57V34m7 23V34m7 23V34M8 34h18M29 52l-7-7 24-30 9 8Zm17-37 6-9 5 4-6 9"/><circle cx="51" cy="55" r="5"/>'],
+  bowling: ['Bowling', '#abcaff', '<path d="M21 5c7 0 8 9 4 16-3 6 2 9 5 15 3 8 0 18-4 23H15c-4-5-7-15-4-23 3-6 8-9 5-15C12 14 14 5 21 5ZM16 24h10m-10 5h10"/><circle cx="46" cy="46" r="14"/><path d="M43 40h.1m6 1h.1m-4 5h.1" stroke-width="3.8"/>'],
+  golf: ['Golf', '#b5e88e', '<path d="M36 49V8l21 8-21 9M5 54c6-7 14-13 29-13m10 1c7 2 13 6 16 12M5 54c11 5 43 8 55 0"/><circle cx="15" cy="33" r="7"/>'],
+  cycling: ['Cycling', '#f8b57e', '<circle cx="15" cy="45" r="12"/><circle cx="51" cy="45" r="12"/><path d="m15 45 13-23 13 23H15m13-23h17m6 23L42 15h9m-27 7-3-7h9"/>'],
   soccer: ['Soccer', '#90e1a5', '<path d="M32 4a28 28 0 1 0 0 56 28 28 0 0 0 0-56ZM32 21l11 8-4 13H25l-4-13Zm0 0V4m11 25 16-5M39 42l9 13M25 42l-9 13m5-26L5 24"/>'],
   football: ['American Football', '#e8b58a', '<path d="M6 48C6 24 28 5 55 7c7 25-13 52-42 51-5 0-7-4-7-10Zm14-4 24-24m-20 13 7 7m0-14 7 7m0-14 7 7M12 27l24 24m-5-40 22 22"/>'],
   basketball: ['Basketball', '#ffbc77', '<circle cx="32" cy="32" r="27"/><path transform="rotate(-27 32 32)" d="M5 32h54M32 5v54M13 13c18 8 18 30 0 38m38-38c-18 8-18 30 0 38"/>'],
@@ -452,10 +479,9 @@ export async function scoreboardPoster(event, matchup) {
   const category = [event.category, event.competition, event.name].join(' ');
   const theme = event.sport === 'mma' && /\bboxing\b|\bbkfc\b|bare[ -]knuckle/i.test(category) ? 'boxing'
     : event.sport === 'other' && /\bvolleyball\b/i.test(category) ? 'volleyball' : event.sport;
-  const additional = ['cricket', 'other', 'winter'].includes(theme)
-    ? ADDITIONAL_SCOREBOARD_THEMES.find(entry => entry.pattern.test(`${theme} ${category}`))?.header : undefined;
-  const [sport, color, icon] = additional || (Object.hasOwn(SCOREBOARD_THEMES, theme)
-    ? SCOREBOARD_THEMES[theme] : SCOREBOARD_THEMES.other);
+  const additional = ['other', 'winter'].includes(theme)
+    ? ADDITIONAL_SCOREBOARD_THEMES.find(entry => entry.pattern.test(category))?.header : undefined;
+  const [sport, color, icon] = additional || (Object.hasOwn(SCOREBOARD_THEMES, theme) ? SCOREBOARD_THEMES[theme] : SCOREBOARD_THEMES.other);
   const title = event.name.trim();
   const fighters = theme === 'boxing' ? title.split(/\s+(?:vs?\.?)\s+/i) : [];
   const names = matchup ? [event.teamA, event.teamB] : fighters.length === 2 ? fighters : [title];
@@ -481,7 +507,7 @@ export async function scoreboardPoster(event, matchup) {
     rows[0] = `<text font-size="${titleSize}" fill="#f6f8fd">${lines.map((line, i) =>
       `<tspan x="60" y="${233 + i * titleSize * 1.05}">${xml(line)}</tspan>`).join('')}</text>`;
   }
-  const status = event.upcoming ? event.timeLabel || 'UPCOMING' : 'LIVE NOW';
+  const status = event.empty ? '' : event.upcoming ? event.timeLabel || 'UPCOMING' : 'LIVE NOW';
   return new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
     <rect width="960" height="540" fill="#132236"/>
     <rect width="960" height="${staggered ? 114 : 136}" fill="${color}"/>
@@ -575,10 +601,14 @@ export async function detailsBackground(event, sportName) {
     : path ? await badgeData(`https://a.espncdn.com/i/${path}`) : '';
   const label = (promotion?.[1] || competition || sportName).slice(0, 64);
   const size = Math.min(46, Math.floor(326 / Math.max(1, label.length) * 1.5));
+  const theme = optionalSports.some(([id]) => id === event.sport) ? SCOREBOARD_THEMES[event.sport] : undefined;
+  const mark = theme && !logo
+    ? `<g transform="translate(416 132) scale(2)" fill="none" stroke="${theme[1]}" stroke-width="2.8"
+        stroke-linecap="round" stroke-linejoin="round">${theme[2]}</g>` : '';
   const centerpiece = logo
     ? `<circle cx="480" cy="270" r="105" fill="#f4f7fc"/>
        <image href="${logo}" x="396" y="186" width="168" height="168"/>`
-    : `<text x="480" y="270" dominant-baseline="middle" text-anchor="middle" font-family="Arial, sans-serif"
+    : `${mark}<text x="480" y="${mark ? 309 : 270}" dominant-baseline="middle" text-anchor="middle" font-family="Arial, sans-serif"
          font-size="${Math.max(8, size)}" font-weight="700" fill="#f4f7fc">${xml(label)}</text>`;
   return new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
     <rect width="960" height="540" fill="#101a2a"/>${centerpiece}</svg>`, { headers: {

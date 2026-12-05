@@ -1,0 +1,289 @@
+import { catalogs, currentCatalogId, optionalSports, sports } from '../docs/catalogs.js';
+import { languages } from '../docs/languages.js';
+
+const validRows = new Set(catalogs.map(row => row.id));
+const languageOptions = languages.map(([code, label]) => ({ code, label }));
+const supportedLanguages = new Set(languageOptions.map(({ code }) => code));
+const optionalFeed = new RegExp('(?:^|\\.)(?:nuvio_sports_|pp-live-)(?:' + optionalSports.map(([id]) => id).join('|') + ')$');
+const tokenPattern = /^[A-Za-z0-9_-]{32}$/;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const privateHeaders = { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer' };
+const catalogData = catalogs.map(({ id, name, sport, optional }) => ({
+  id, name, group: sport === 'boxing' ? 'Combat Sports'
+    : optional || sport === 'winter' ? 'More sports' : sports.find(([key]) => key === sport)?.[1] || 'Overview'
+}));
+
+class RequestError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function reply(value, status = 200) {
+  return Response.json(value, { status, headers: privateHeaders });
+}
+
+function base64(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64(value) {
+  return Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0));
+}
+
+function newToken() {
+  return base64(crypto.getRandomValues(new Uint8Array(24)));
+}
+
+async function tokenHash(token) {
+  return base64(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(token))));
+}
+
+async function encryptionKey(secret) {
+  const bytes = fromBase64(secret);
+  if (bytes.length !== 32) throw new Error('Invalid profile key');
+  return crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+async function encryptConfig(secret, profileId, config) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: encoder.encode(profileId) },
+    await encryptionKey(secret), encoder.encode(JSON.stringify(config))
+  );
+  return [base64(iv), base64(new Uint8Array(ciphertext))].join('.');
+}
+
+async function decryptConfig(secret, row) {
+  const [nonce, ciphertext] = row.encrypted_config.split('.');
+  const plaintext = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: fromBase64(nonce), additionalData: encoder.encode(row.install_hash) },
+    await encryptionKey(secret), fromBase64(ciphertext)
+  );
+  return JSON.parse(decoder.decode(plaintext));
+}
+
+async function readJson(message, limit) {
+  if (!message.body || Number(message.headers.get('content-length')) > limit) {
+    await message.body?.cancel();
+    throw new Error('JSON body missing or too large');
+  }
+  const reader = message.body.getReader();
+  const text = new TextDecoder();
+  let data = '', size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) throw new Error('JSON body too large');
+      data += text.decode(value, { stream: true });
+    }
+    return JSON.parse(data + text.decode());
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+function manifestAddress(value, ownHost) {
+  const invalid = new RequestError('Paste a public HTTPS AIOStreams link ending in /manifest.json.');
+  if (typeof value !== 'string' || value.trim().length > 4096) throw invalid;
+  let url;
+  try { url = new URL(value.trim()); } catch { throw invalid; }
+  const host = url.hostname.toLowerCase();
+  if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash
+      || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*$/.test(host)
+      || /(?:^|\.)(?:localhost|local|internal|test|invalid|example|onion)$/.test(host)
+      || host === ownHost || host.endsWith('.sportshub-live.workers.dev')
+      || !/\/manifest\.json$/i.test(url.pathname)) throw invalid;
+  return url;
+}
+
+function upstreamFetch(manifest, networkFetch) {
+  const directory = manifest.pathname.replace(/\/manifest\.json$/i, '');
+  return async (value, options) => {
+    const url = new URL(value);
+    if (url.origin !== manifest.origin || (url.pathname !== manifest.pathname
+        && !url.pathname.startsWith(directory + '/catalog/')
+        && !url.pathname.startsWith(directory + '/stream/'))) throw new Error('Unexpected provider route');
+    url.search = manifest.search;
+    // A redirect must stay a non-success response so the private path is never forwarded.
+    const response = await networkFetch(url, { ...options, redirect: 'manual' });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return response;
+    }
+    return { ok: true, json: () => readJson(response, 2 * 1024 * 1024) };
+  };
+}
+
+async function validateManifest(value, ownHost, networkFetch) {
+  const url = manifestAddress(value, ownHost);
+  let manifest;
+  try {
+    const response = await upstreamFetch(url, networkFetch)(url, {
+      signal: AbortSignal.timeout(8000), headers: { accept: 'application/json' }
+    });
+    if (!response.ok) throw new Error('Manifest unavailable');
+    manifest = await response.json();
+  } catch {
+    throw new RequestError('Sport-O-Hub could not read that manifest. Check that the full link opens over HTTPS.');
+  }
+  const hasStreams = Array.isArray(manifest?.resources) && manifest.resources.some(resource =>
+    resource === 'stream' || resource?.name === 'stream');
+  const hasSports = Array.isArray(manifest?.catalogs) && manifest.catalogs.some(row =>
+    optionalFeed.test(row?.id) || /(?:^|\.)(?:nuvio_sports_live|pp-live-now|pp-live-mma|stremverse_live_events|streamed-events-live-now|cnc_[a-z]+LiveEvents_tv)$/i.test(row?.id));
+  if (!hasStreams || !hasSports) {
+    throw new RequestError('This manifest does not advertise a supported live sports catalog and stream resource. Enable a sports add-on in AIOStreams and copy its configured manifest again.');
+  }
+  return url.href;
+}
+
+function selectedRows(value) {
+  if (!Array.isArray(value) || !value.length || value.length > validRows.size) {
+    throw new RequestError('Select at least one valid catalog.');
+  }
+  const selected = new Set(value.map(currentCatalogId));
+  if ([...selected].some(id => !validRows.has(id))) throw new RequestError('Select at least one valid catalog.');
+  return catalogs.filter(row => selected.has(row.id)).map(row => row.id);
+}
+
+function languagePreference(value = 'preferred') {
+  if (typeof value === 'string' && value.length <= 256) {
+    const selection = new Set(value.toLowerCase().split(',').map(code => code.trim()).filter(Boolean));
+    if (selection.size === 1 && ['preferred', 'english', 'any'].some(mode => selection.has(mode))) {
+      return [...selection][0];
+    }
+    if ([...selection].every(code => supportedLanguages.has(code) || code === 'unknown')
+        && [...selection].some(code => supportedLanguages.has(code))) {
+      return [...languageOptions.map(({ code }) => code), 'unknown'].filter(code => selection.has(code)).join(',');
+    }
+  }
+  throw new RequestError('Choose a language mode or select at least one supported language.');
+}
+
+function manifestLink(origin, token) {
+  return new URL('/p/' + token + '/manifest.json', origin).href;
+}
+
+async function profileInput(request) {
+  if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') {
+    throw new RequestError('Expected a JSON request.', 415);
+  }
+  try {
+    const value = await readJson(request, 8192);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid object');
+    return value;
+  } catch {
+    throw new RequestError('The profile request is invalid.');
+  }
+}
+
+async function profileApi(request, url, env, networkFetch) {
+  if (!['GET', 'POST', 'PUT', 'DELETE'].includes(request.method)) throw new RequestError('Method not allowed.', 405);
+  const origin = request.headers.get('origin');
+  if (origin && origin !== url.origin) throw new RequestError('Open the setup page directly to manage your profile.', 403);
+  if (!env.PROFILES || !env.HOSTED_PROFILE_KEY) throw new RequestError('Profile storage is unavailable.', 503);
+  if (request.method !== 'GET' && env.PROFILE_WRITES) {
+    const { success } = await env.PROFILE_WRITES.limit({ key: request.headers.get('cf-connecting-ip') || 'no-ip' });
+    if (!success) throw new RequestError('Too many profile changes. Try again in a minute.', 429);
+  }
+  const db = env.PROFILES;
+  const secret = env.HOSTED_PROFILE_KEY;
+  if (request.method === 'POST') {
+    const input = await profileInput(request);
+    const rows = selectedRows(input.catalogs);
+    const streamLanguages = languagePreference(input.streamLanguages);
+    const manifestUrl = await validateManifest(input.manifestUrl, url.hostname, networkFetch);
+    const installToken = newToken(), manageToken = newToken();
+    const [installHash, manageHash] = await Promise.all([tokenHash(installToken), tokenHash(manageToken)]);
+    const config = await encryptConfig(secret, installHash, { installToken, manifestUrl });
+    await db.prepare('INSERT INTO profiles (install_hash, manage_hash, encrypted_config, catalogs, stream_languages) VALUES (?, ?, ?, ?, ?)')
+      .bind(installHash, manageHash, config, JSON.stringify(rows), streamLanguages).run();
+    return reply({
+      installUrl: manifestLink(url.origin, installToken), manageUrl: url.origin + '/#manage=' + manageToken,
+      catalogs: rows, streamLanguages
+    }, 201);
+  }
+  const token = request.headers.get('authorization')?.match(/^Bearer ([A-Za-z0-9_-]{32})$/)?.[1];
+  if (!token) throw new RequestError('Open your private management link.', 401);
+  const manageHash = await tokenHash(token);
+  const row = await db.prepare('SELECT install_hash, encrypted_config, catalogs, stream_languages FROM profiles WHERE manage_hash = ?')
+    .bind(manageHash).first();
+  if (!row) throw new RequestError('This profile is unavailable.', 404);
+  if (request.method === 'DELETE') {
+    await db.prepare('DELETE FROM profiles WHERE manage_hash = ?').bind(manageHash).run();
+    return reply({ deleted: true });
+  }
+  const config = await decryptConfig(secret, row);
+  let rows = selectedRows(JSON.parse(row.catalogs));
+  let streamLanguages = row.stream_languages;
+  if (request.method === 'PUT') {
+    const input = await profileInput(request);
+    rows = selectedRows(input.catalogs);
+    streamLanguages = languagePreference(input.streamLanguages ?? streamLanguages);
+    if (input.manifestUrl) config.manifestUrl = await validateManifest(input.manifestUrl, url.hostname, networkFetch);
+    const encrypted = await encryptConfig(secret, row.install_hash, config);
+    await db.prepare('UPDATE profiles SET encrypted_config = ?, catalogs = ?, stream_languages = ? WHERE manage_hash = ?')
+      .bind(encrypted, JSON.stringify(rows), streamLanguages, manageHash).run();
+  }
+  return reply({ installUrl: manifestLink(url.origin, config.installToken), catalogs: rows, streamLanguages });
+}
+
+export function hostedWorker(addon, networkFetch = (...args) => fetch(...args)) {
+  return {
+    async fetch(request, env, context) {
+      try {
+        const url = new URL(request.url);
+        if (url.pathname === '/api/catalogs' && request.method === 'GET') return reply(catalogData);
+        if (url.pathname === '/api/languages' && request.method === 'GET') return reply(languageOptions);
+        if (url.pathname === '/api/profile') return await profileApi(request, url, env, networkFetch);
+        if (['/', '/index.html', '/setup.js', '/setup.css'].includes(url.pathname) && request.method === 'GET') {
+          const asset = await env.HOSTED_ASSETS.fetch(request);
+          const headers = new Headers(asset.headers);
+          headers.set('referrer-policy', 'no-referrer');
+          headers.set('x-content-type-options', 'nosniff');
+          headers.set('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+          return new Response(asset.body, { status: asset.status, headers });
+        }
+        const route = /^\/p\/([^/]+)(\/(?:manifest\.json|(?:catalog|stream|meta|artwork)\/.+))$/.exec(url.pathname);
+        if (!route || !tokenPattern.test(route[1])) throw new RequestError('Not found.', 404);
+        if (request.method === 'OPTIONS') {
+          return new Response(null, { status: 204, headers: {
+            'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, OPTIONS'
+          } });
+        }
+        if (request.method !== 'GET') throw new RequestError('Method not allowed.', 405);
+        if (!env.PROFILES || !env.HOSTED_PROFILE_KEY) throw new RequestError('Profile storage is unavailable.', 503);
+        const row = await env.PROFILES.prepare('SELECT install_hash, encrypted_config, catalogs, stream_languages FROM profiles WHERE install_hash = ?')
+          .bind(await tokenHash(route[1])).first();
+        if (!row) return Response.json({ error: 'Profile not found.' }, { status: 404, headers: {
+          ...privateHeaders, 'access-control-allow-origin': '*'
+        } });
+        const { manifestUrl } = await decryptConfig(env.HOSTED_PROFILE_KEY, row);
+        const runtime = {
+          AIOSTREAMS_MANIFEST_URL: manifestUrl,
+          SPORTHUB_CATALOGS: JSON.parse(row.catalogs).join(','),
+          SPORTHUB_STREAM_LANGUAGES: row.stream_languages,
+          SPORTHUB_CHECK_LIVE_ADDON_STREAMS: 'true',
+          SPORTHUB_CHECK_SCOREBOARD_STREAMS: 'true',
+          SPORTHUB_FAST_RESPONSES: env.SPORTHUB_FAST_RESPONSES,
+          SPORTHUB_POSTED_SCHEDULES: env.SPORTHUB_POSTED_SCHEDULES ?? 'false',
+          FETCH_AIOSTREAMS: upstreamFetch(new URL(manifestUrl), networkFetch)
+        };
+        const publicBase = url.origin + '/p/' + route[1];
+        url.pathname = route[2];
+        const result = await addon.fetch(new Request(url, { method: 'GET' }), runtime, context, { publicBase });
+        const headers = new Headers(result.headers);
+        headers.set('cache-control', route[2].startsWith('/artwork/') ? 'private, max-age=300' : 'private, no-store');
+        headers.set('referrer-policy', 'no-referrer');
+        return new Response(result.body, { status: result.status, headers });
+      } catch (error) {
+        if (error instanceof RequestError) return reply({ error: error.message }, error.status);
+        return reply({ error: 'Sport-O-Hub could not complete this request. Please try again.' }, 503);
+      }
+    }
+  };
+}

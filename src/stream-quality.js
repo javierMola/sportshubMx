@@ -7,15 +7,19 @@ const MAX_PROBES = 24;
 const MAX_PLAYLIST_BYTES = 65536;
 
 function resolution(value) {
-  return Number(String(value ?? '').match(/\b(2160|1440|1080|720|576|540|480|360|240)p\b/i)?.[1])
-    || (/\b(?:4k|uhd)\b/i.test(value) ? 2160 : 0);
+  const label = String(value ?? '').trim();
+  return Number(label.match(/\b\d{3,5}\s*[x×]\s*(\d{3,4})\b/i)?.[1])
+    || Number(label.match(/\b(2160|1440|1080|720|576|540|480|360|240)p\b/i)?.[1])
+    || (/^\d{3,4}$/.test(label) ? Number(label) : 0)
+    || (/\b(?:4k|uhd)\b/i.test(label) ? 2160 : 0)
+    || (/\b(?:fhd|full hd)\b/i.test(label) ? 1080 : 0);
 }
 
 function advertisedQuality(stream) {
   const label = [stream.resolution, stream.name, stream.title, stream.description].filter(Boolean).join(' ');
   const bitrate = label.match(/\b(\d+(?:\.\d+)?)\s*(mbps|kbps)\b/i);
   return {
-    height: Number(stream.height) || resolution(label),
+    height: Number(stream.height) || resolution(stream.resolution) || resolution(label),
     bitrate: Number(stream.bitrate) || (bitrate ? Number(bitrate[1]) * (bitrate[2].toLowerCase() === 'mbps' ? 1e6 : 1e3) : 0),
     bitrateType: 'reported'
   };
@@ -35,7 +39,8 @@ function playlistUrl(value) {
   try {
     const url = new URL(value);
     if (url.protocol === 'https:' && !url.username && !url.password && !url.port
-        && PLAYLIST_HOSTS.has(url.hostname) && /\.m3u8$/i.test(url.pathname)) return url.href;
+        && PLAYLIST_HOSTS.has(url.hostname)
+        && (/\.m3u8$/i.test(url.pathname) || !/\.[^/]+$/.test(url.pathname))) return url.href;
   } catch {
     return null;
   }
@@ -48,15 +53,18 @@ const PLAYLIST_HEALTH_TTL = 30_000;
 const PLAYLIST_HEALTH_CACHE_SIZE = 128;
 const PLAYBACK_HEADER_NAMES = new Set(['accept', 'origin', 'referer', 'user-agent']);
 
-async function checkPlaylist(url, headers) {
+async function checkPlaylist(url, headers, timeout) {
+  const explicitPlaylist = /\.m3u8$/i.test(new URL(url).pathname);
   let reader;
   try {
-    const response = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(1200) });
+    const response = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
     if (response.status === 404 || response.status === 410) {
       await response.body?.cancel();
-      return { state: 'dead' };
+      return explicitPlaylist ? { state: 'dead' } : undefined;
     }
-    if (!response.ok || !response.body || Number(response.headers.get('content-length')) > MAX_PLAYLIST_BYTES) {
+    const contentType = response.headers.get('content-type') || '';
+    if (!response.ok || !response.body || Number(response.headers.get('content-length')) > MAX_PLAYLIST_BYTES
+        || (!explicitPlaylist && !/mpegurl|^text\//i.test(contentType))) {
       await response.body?.cancel();
       return;
     }
@@ -73,7 +81,7 @@ async function checkPlaylist(url, headers) {
       text += decoder.decode(value, { stream: true });
     }
     text = (text + decoder.decode()).trimStart();
-    if (!/^#EXTM3U(?:\r?\n|$)/.test(text)) return { state: 'dead' };
+    if (!/^#EXTM3U(?:\r?\n|$)/.test(text)) return explicitPlaylist ? { state: 'dead' } : undefined;
     if (/^#EXT(?:INF:|-X-STREAM-INF:)[^\r\n]*\r?\n(?:#[^\r\n]*\r?\n)*[^#\s]/m.test(text)) {
       return { state: 'verified', quality: playlistQuality(text) };
     }
@@ -95,9 +103,9 @@ function playlistRequest(stream) {
   return { url, headers, key: JSON.stringify([url, headers]) };
 }
 
-function probePlaylist({ key, url, headers }) {
+function probePlaylist({ key, url, headers }, timeout) {
   if (pendingChecks.has(key)) return pendingChecks.get(key);
-  const probe = checkPlaylist(url, Object.fromEntries(headers)).then(result => {
+  const probe = checkPlaylist(url, Object.fromEntries(headers), timeout).then(result => {
     if (result) {
       playlistHealth.delete(key);
       if (playlistHealth.size >= PLAYLIST_HEALTH_CACHE_SIZE) {
@@ -111,15 +119,34 @@ function probePlaylist({ key, url, headers }) {
   return probe;
 }
 
-export async function rankStreams(candidates) {
+function compareQuality(a, b) {
+  return b.languageRank - a.languageRank
+    || b.quality.height - a.quality.height
+    || b.quality.bitrate - a.quality.bitrate;
+}
+
+function firstPerProvider(entries) {
+  const seen = new Set();
+  const first = [], remaining = [];
+  for (const entry of entries) {
+    (seen.has(entry.provider) ? remaining : first).push(entry);
+    seen.add(entry.provider);
+  }
+  return [...first, ...remaining];
+}
+
+export async function rankStreams(candidates, { preferEnglish = true, quick = false } = {}) {
   const entries = candidates.map(candidate => ({
-    ...candidate, quality: advertisedQuality(candidate.stream), request: playlistRequest(candidate.stream)
+    ...candidate,
+    languageRank: Number(candidate.language === 'english' || candidate.language === 'other')
+      + Number(preferEnglish && Boolean(candidate.language === 'english' || candidate.codes?.includes('en'))),
+    quality: advertisedQuality(candidate.stream),
+    request: playlistRequest(candidate.stream)
   }));
-  const byQuality = [...entries].sort((a, b) => b.quality.height - a.quality.height
-    || b.quality.bitrate - a.quality.bitrate);
+  const byQuality = [...entries].sort(compareQuality);
   const checks = new Map();
   const queue = new Map();
-  for (const { request } of byQuality) {
+  for (const { request } of firstPerProvider(byQuality.filter(entry => entry.request))) {
     if (!request || checks.has(request.key) || queue.has(request.key)) continue;
     const cached = playlistHealth.get(request.key);
     if (cached?.expires > Date.now()) {
@@ -129,21 +156,22 @@ export async function rankStreams(candidates) {
     queue.set(request.key, request);
   }
 
-  const requests = [...queue.values()];
+  const requests = quick ? [...queue.values()].filter(request => !checks.has(request.key)).slice(0, PROBE_BATCH_SIZE)
+    : [...queue.values()];
   let started = 0;
   for (let offset = 0; offset < requests.length; offset += PROBE_BATCH_SIZE) {
     const batch = requests.slice(offset, offset + PROBE_BATCH_SIZE);
-    const results = await Promise.all(batch.map(async request => {
+    await Promise.all(batch.map(async request => {
       if (checks.has(request.key)) return checks.get(request.key);
       if (!pendingChecks.has(request.key)) {
         if (started >= MAX_PROBES) return;
         started++;
       }
-      const result = await probePlaylist(request);
+      const result = await probePlaylist(request, quick ? 550 : 1200);
       checks.set(request.key, result);
       return result;
     }));
-    if (results.some(result => result?.state === 'verified') || started >= MAX_PROBES) break;
+    if (started >= MAX_PROBES) break;
   }
 
   for (const entry of entries) {
@@ -156,11 +184,10 @@ export async function rankStreams(candidates) {
     }
   }
 
-  return entries.filter(entry => entry.state !== 'dead')
+  const ranked = entries.filter(entry => entry.state !== 'dead')
     .sort((a, b) => Number(b.state === 'verified') - Number(a.state === 'verified')
-      || b.quality.height - a.quality.height
-      || Number(b.language === 'english') - Number(a.language === 'english')
-      || b.quality.bitrate - a.quality.bitrate)
+      || compareQuality(a, b));
+  return firstPerProvider(ranked)
     .map(({ stream, provider, language, languageLabel, quality, state }) => {
       const { name, title, description, ...playback } = stream;
       const resolutionLabel = quality.height ? `${quality.adaptive ? 'Up to ' : ''}${quality.height}p` : 'Quality unknown';

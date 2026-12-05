@@ -8,6 +8,8 @@ const progress = [...document.querySelectorAll('#progress li')];
 const choices = $('#catalog-options');
 const languageOptions = $('#language-options');
 const notice = $('#notice');
+const nextLabels = ['Continue to AIOStreams', 'Continue to Cloudflare', 'Continue to Nuvio'];
+const deployStep = sections.findIndex(section => section.getAttribute('aria-labelledby') === 'deploy-title');
 let step = 0;
 
 function addCheckbox(container, value, name, checked = false, description) {
@@ -25,11 +27,8 @@ function addCheckbox(container, value, name, checked = false, description) {
   container.append(label);
 }
 for (const catalog of catalogs) {
-  if (catalog.extraSport) {
-    addCheckbox($('#extra-sports'), catalog.id, catalog.name, true, catalog.extraSport);
-    continue;
-  }
-  addCheckbox($(catalog.league ? '#league-list' : '#catalog-list'), catalog.id, catalog.name, !catalog.league);
+  const list = $(catalog.league || catalog.optional ? '#league-list' : '#catalog-list');
+  addCheckbox(list, catalog.id, catalog.name, standardCatalogs.includes(catalog), catalog.extraSport);
 }
 for (const [code, name] of languages) addCheckbox($('#language-list'), code, name);
 
@@ -37,14 +36,15 @@ const checked = name => document.querySelector(`input[name="${name}"]:checked`).
 const selected = container => [...container.querySelectorAll('input:checked')].map(box => box.value);
 const custom = () => checked('catalog-mode') === 'custom';
 function selectedCatalogs() {
-  const core = custom() ? selected(choices) : standardCatalogs.filter(row => !row.extraSport).map(row => row.id);
-  const enabled = new Set([...core, ...selected($('#extra-sports'))]);
+  if (!custom()) return standardCatalogs;
+  const enabled = new Set(selected(choices));
   return catalogs.filter(row => enabled.has(row.id));
 }
 
 function refresh() {
   $('#source-setup').hidden = checked('source') !== 'setup';
-  $('#catalog-options').hidden = !custom();
+  choices.hidden = !custom();
+  $('#catalog-preview-list').hidden = custom();
   const included = selectedCatalogs();
   const changed = included.map(row => row.id).join(',') !== standardCatalogs.map(row => row.id).join(',');
   $('#custom-deploy').hidden = !changed;
@@ -67,7 +67,7 @@ function refresh() {
   $('#language-value').value = codes.join(',');
   $('#back').hidden = step === 0;
   $('#next').hidden = step === sections.length - 1;
-  $('#next').textContent = step === 0 ? 'Continue to Cloudflare' : 'Continue to Nuvio';
+  $('#next').textContent = nextLabels[step] ?? '';
   sections.forEach((section, index) => { section.hidden = index !== step; });
   progress.forEach((item, index) => {
     if (index === step) item.setAttribute('aria-current', 'step');
@@ -78,13 +78,13 @@ function refresh() {
 function validatePreferences() {
   if (!selectedCatalogs().length) {
     notice.textContent = 'Select at least one catalog to continue.';
-    $('#custom-preferences').open = true;
+    $('.catalog-preview').open = true;
     choices.querySelector('input').focus();
     return false;
   }
   if (checked('language') === 'selected' && !selected(languageOptions).length) {
     notice.textContent = 'Select at least one language to continue.';
-    $('#custom-preferences').open = true;
+    $('#language-preferences').open = true;
     languageOptions.querySelector('input').focus();
     return false;
   }
@@ -93,7 +93,7 @@ function validatePreferences() {
 
 function move(delta) {
   notice.textContent = '';
-  if (delta > 0 && step === 1 && !validatePreferences()) return;
+  if (delta > 0 && step === deployStep && !validatePreferences()) return;
   step += delta;
   refresh();
   sections[step].querySelector('h2').focus();
@@ -113,7 +113,7 @@ function manifestLink() {
 
 async function copy(text, message) {
   if (!text) {
-    notice.textContent = 'Paste the SportsHub address you copied from Cloudflare. It usually ends in .workers.dev.';
+    notice.textContent = 'Paste the Sport-O-Hub address you copied from Cloudflare. It usually ends in .workers.dev.';
     return;
   }
   try {
