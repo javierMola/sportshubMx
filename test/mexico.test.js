@@ -29,7 +29,7 @@ test('out-of-season rows leave the manifest and return no placeholder', async t 
   assert.deepEqual((await metas('league_lmp')).map(card => card.name), ['No games today']);
 });
 
-test('Liga MX comes from the ESPN scoreboard and LMP from TheSportsDB baseball', async t => {
+test('Liga MX comes from the ESPN scoreboard and LMP from the MLB Stats API', async t => {
   t.mock.method(Date, 'now', () => at('2026-12-06T18:00Z'));
   const requested = [];
   t.mock.method(globalThis, 'fetch', async input => {
@@ -42,12 +42,15 @@ test('Liga MX comes from the ESPN scoreboard and LMP from TheSportsDB baseball',
         competitions: [{ competitors: [team('home', 'América'), team('away', 'Cruz Azul')] }]
       }] });
     }
-    if (url.hostname === 'www.thesportsdb.com' && url.searchParams.get('s') === 'Baseball'
-        && url.searchParams.get('d') === '2026-12-07') {
-      return Response.json({ events: [{
-        idEvent: 'lmp1', strTimestamp: '2026-12-07T02:00:00Z', strSport: 'Baseball',
-        strLeague: 'Mexican Pacific League', strHomeTeam: 'Naranjeros de Hermosillo', strAwayTeam: 'Tomateros de Culiacán'
-      }] });
+    if (url.hostname === 'statsapi.mlb.com' && url.searchParams.get('leagueId') === '132'
+        && url.searchParams.get('date') === '2026-12-06') {
+      const side = name => ({ team: { name } });
+      return Response.json({ dates: [{ games: [
+        { gamePk: 1, gameDate: '2026-12-07T02:00:00Z', status: { abstractGameState: 'Preview', detailedState: 'Scheduled' },
+          teams: { home: side('Naranjeros de Hermosillo'), away: side('Tomateros de Culiacán') } },
+        { gamePk: 2, gameDate: '2026-12-07T03:00:00Z', status: { abstractGameState: 'Preview', detailedState: 'Postponed' },
+          teams: { home: side('Charros de Jalisco'), away: side('Venados de Mazatlán') } }
+      ] }] });
     }
     return Response.json({ events: [] });
   });
@@ -57,13 +60,15 @@ test('Liga MX comes from the ESPN scoreboard and LMP from TheSportsDB baseball',
   assert.deepEqual(ligaMx.map(card => card.name), ['América vs Cruz Azul']);
   assert.match(ligaMx[0].releaseInfo, /7:00/);
   assert.deepEqual((await metas('league_lmp')).map(card => card.name), ['Naranjeros de Hermosillo vs Tomateros de Culiacán']);
-  assert.ok(requested.some(href => href.includes('s=Baseball')));
+  assert.ok(!requested.some(href => href.includes('s=Baseball')));
+  assert.ok(!requested.some(href => href.includes('leagueId=125')), 'LMB is out of season');
 });
 
-test('TheSportsDB baseball is not requested without a Mexican baseball row', async t => {
+test('Mexican baseball schedules are not requested without a Mexican baseball row', async t => {
   t.mock.method(Date, 'now', () => at('2026-12-06T18:00Z'));
   const requested = [];
   t.mock.method(globalThis, 'fetch', async input => { requested.push(String(input)); return Response.json({ events: [] }); });
   await worker.fetch(new Request('https://x/catalog/tv/league_mlb.json'), { SPORTHUB_CATALOGS: 'league_mlb' });
   assert.ok(!requested.some(href => href.includes('s=Baseball')));
+  assert.ok(!requested.some(href => href.includes('statsapi.mlb.com')));
 });

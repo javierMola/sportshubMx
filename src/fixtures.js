@@ -1,18 +1,44 @@
 import { fetchApiSports, fetchPwhl } from './metadata-sources.js';
-import { enabledCatalogs, optionalSports } from '../docs/catalogs.js';
+import { enabledCatalogs, inSeason, optionalSports } from '../docs/catalogs.js';
 
 export const TIME_ZONE = 'America/Mexico_City';
 const FIXTURE_SPORTS = [
   '', 'Soccer', 'Ice Hockey', 'Fighting', 'Boxing', 'Tennis', 'Motorsport', 'Rugby', 'Volleyball', 'Darts', 'Cricket'
 ];
-// MLB comes from ESPN; TheSportsDB baseball is only fetched for the Mexican and Caribbean rows.
-const MEXICAN_BASEBALL = new Set(['league_lmp', 'league_lmb', 'league_serie_del_caribe']);
+// MLB comes from ESPN; the Mexican and Caribbean rows come from the MLB Stats API schedule.
+const MEXICAN_BASEBALL = {
+  league_lmp: { sportId: 17, leagueId: 132, label: 'Liga Mexicana del Pacífico' },
+  league_lmb: { sportId: 23, leagueId: 125, label: 'Liga Mexicana de Béisbol' },
+  league_serie_del_caribe: { sportId: 17, leagueId: 162, label: 'Serie del Caribe' }
+};
 function extraFixtureSports(env) {
   const rows = enabledCatalogs(env.SPORTHUB_CATALOGS);
   const enabled = new Set(rows.map(row => row.sport));
   const extra = [...optionalSports, ['winter', 'Skiing'], ['extreme', 'Extreme Sports']]
     .filter(([id, sport]) => enabled.has(id) && !FIXTURE_SPORTS.includes(sport)).map(([, sport]) => sport);
-  return rows.some(row => MEXICAN_BASEBALL.has(row.id)) ? [...extra, 'Baseball'] : extra;
+  return extra;
+}
+
+async function mexicanBaseballFixtures(env, date, fetchJson) {
+  const leagues = enabledCatalogs(env.SPORTHUB_CATALOGS).filter(row => MEXICAN_BASEBALL[row.id] && inSeason(row))
+    .map(row => MEXICAN_BASEBALL[row.id]);
+  const results = await Promise.allSettled(leagues.map(async ({ sportId, leagueId, label }) => {
+    const params = new URLSearchParams({ sportId, leagueId, date });
+    const data = await fetchJson(`https://statsapi.mlb.com/api/v1/schedule?${params}`, 8000, cacheOptions);
+    return (data.dates || []).flatMap(day => day.games || []).flatMap(game => {
+      const home = game.teams?.home?.team?.name;
+      const away = game.teams?.away?.team?.name;
+      const state = game.status?.abstractGameState;
+      if (!home || !away || /cancel|postpon|suspend/i.test(game.status?.detailedState)) return [];
+      return [fixtureFrom({
+        idEvent: `mlbstats:${game.gamePk}`, strTimestamp: game.gameDate, strLeague: label, strSport: 'Baseball',
+        strHomeTeam: home, strAwayTeam: away,
+        strStatus: state === 'Final' ? 'finished' : state === 'Live' ? 'live' : ''
+      })];
+    });
+  }));
+  return { rows: results.flatMap(result => result.status === 'fulfilled' ? result.value : []),
+    failed: results.some(result => result.status === 'rejected') };
 }
 const SCOREBOARDS = [
   ['football/nfl', 'American Football', 'NFL'], ['basketball/nba', 'Basketball', 'NBA'],
@@ -280,12 +306,13 @@ async function metadataSnapshot(env, fetchJson, date, now, previous, scheduleCac
   const remaining = () => Math.max(1, Math.ceil(deadline - performance.now()));
   const getJson = quick ? (url, timeout, cf) => fetchJson(url, Math.min(timeout || 8000, remaining()), cf) : fetchJson;
   const get = quick ? (input, options) => fetch(input, { ...options, signal: AbortSignal.timeout(remaining()) }) : fetch;
-  const [results, scoreboards, pwhl, api, motoGp] = await Promise.all([
+  const [results, scoreboards, pwhl, api, motoGp, mexBaseball] = await Promise.all([
     sportsDbSchedules(queries, getJson, { ...scheduleCache, requestBudget: quick ? 5 : (apiKey ? 20 : 24) - Number(includeLowerSoccer) }),
     scoreboardFixtures(date, getJson, includeLowerSoccer),
     fetchPwhl(get).then(rows => ({ rows, failed: false }), () => ({ rows: [], failed: true })),
     reuseApi ? null : fetchApiSports(apiKey, date, get),
-    motoGpFixtures(date, getJson, scheduleCache).then(rows => ({ rows }), () => ({ rows: [], failed: true }))
+    motoGpFixtures(date, getJson, scheduleCache).then(rows => ({ rows }), () => ({ rows: [], failed: true })),
+    mexicanBaseballFixtures(env, date, getJson)
   ]);
   const fixtures = new Map();
   const add = (fixture, provider, metadataAt = now) => {
@@ -308,6 +335,7 @@ async function metadataSnapshot(env, fetchJson, date, now, previous, scheduleCac
   }
   for (const fixture of scoreboards.fixtures) add(fixture, 'espn');
   for (const fixture of motoGp.rows) add(fixture, 'motogp');
+  for (const fixture of mexBaseball.rows) add(fixture, 'mlbstats');
   for (const row of pwhl.rows) add(fixtureFrom(row), 'pwhl');
   for (const row of api?.rows || []) add(fixtureFrom(row), 'apisports');
   const retry = new Set();
@@ -315,6 +343,7 @@ async function metadataSnapshot(env, fetchJson, date, now, previous, scheduleCac
   if (scoreboards.failed) retry.add('espn');
   if (pwhl.failed) retry.add('pwhl');
   if (motoGp.failed) retry.add('motogp');
+  if (mexBaseball.failed) retry.add('mlbstats');
   if (api?.failed || reuseApi) retry.add('apisports');
   for (const fixture of previous?.fixtures || []) {
     if (retry.has(fixture.provider) && !fixtures.has(fixture.id) && fixture.metadataAt > now - staleLimit) {
