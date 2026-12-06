@@ -228,7 +228,7 @@ test('posted schedules supplement Upcoming Today and support opting out', async 
     if (url.hostname !== 'www.whatsportson.com') return Response.json({ events: [] });
     const graph = url.pathname.includes('rugby') ? [
       match, match,
-      { ...match, '@id': 'off-day', startDate: '2026-11-24T05:30:00Z' },
+      { ...match, '@id': 'off-day', startDate: '2026-11-24T06:30:00Z' },
       { ...match, '@id': 'no-timezone', startDate: '2026-11-24T00:30:00' },
       { ...match, '@id': 'completed', eventStatus: 'https://schema.org/EventCompleted' }
     ] : [];
@@ -245,7 +245,7 @@ test('posted schedules supplement Upcoming Today and support opting out', async 
   assert.equal(postedCalls(), 0);
   const cards = await get('upcoming_today', 'true');
   assert.deepEqual(cards.map(card => card.name), ['Ireland vs France']);
-  assert.match(cards[0].releaseInfo, /^Rugby · 7:30/);
+  assert.match(cards[0].releaseInfo, /^Rugby · 6:30/);
   assert.equal(postedCalls(), 3);
 });
 
@@ -479,7 +479,7 @@ test('Upcoming Today falls back to scoreboard fixtures when the primary feed is 
   assert.deepEqual(metas.map(event => event.name), ['Boston Celtics vs New York Knicks']);
 });
 
-test('Upcoming Today includes tomorrow UTC games that start tonight in Toronto', async t => {
+test('Upcoming Today includes tomorrow UTC games that start tonight in Mexico City', async t => {
   const now = Date.parse('2026-11-23T23:00:00Z');
   t.mock.method(Date, 'now', () => now);
   const fixture = {
@@ -502,7 +502,7 @@ test('Upcoming Today includes tomorrow UTC games that start tonight in Toronto',
     assert.equal(url.hostname, 'www.thesportsdb.com');
     const events = url.searchParams.get('d') === '2026-11-24' ? [
       fixture,
-      { ...fixture, idEvent: '102', strTimestamp: '2026-11-24T05:30:00' },
+      { ...fixture, idEvent: '102', strTimestamp: '2026-11-24T06:30:00' },
       { ...fixture, idEvent: '103', strStatus: 'Postponed' }
     ] : [];
     return Response.json({ events });
@@ -511,7 +511,7 @@ test('Upcoming Today includes tomorrow UTC games that start tonight in Toronto',
   assert.equal(metas.length, 1);
   const [event] = metas;
   assert.equal(event.name, 'Boston Celtics vs New York Knicks');
-  assert.match(event.releaseInfo, /^Basketball · .*7:30/);
+  assert.match(event.releaseInfo, /^Basketball · .*6:30/);
   const catalog = async id => (await (await worker.fetch(new Request(`https://x/catalog/tv/${id}.json`), {})).json()).metas;
   assert.deepEqual((await catalog('sport_basketball')).map(game => game.id), [event.id]);
   const [empty] = await catalog('sport_hockey');

@@ -26,12 +26,15 @@ const extraSports = {
 const leaguesBySport = {
   soccer: [
     ['premier_league', 'Premier League'], ['la_liga', 'La Liga'], ['serie_a', 'Serie A'],
-    ['bundesliga', 'Bundesliga'], ['ligue_1', 'Ligue 1'], ['champions_league', 'UEFA Champions League']
+    ['bundesliga', 'Bundesliga'], ['ligue_1', 'Ligue 1'], ['champions_league', 'UEFA Champions League'], ['liga_mx', 'Liga MX']
   ],
   football: [['nfl', 'NFL'], ['ncaa_football', 'NCAA Football']],
   basketball: [['nba', 'NBA'], ['wnba', 'WNBA'], ['ncaa_basketball', 'NCAA Basketball']],
   hockey: [['nhl', 'NHL'], ['pwhl', 'PWHL']],
-  baseball: [['mlb', 'MLB']],
+  baseball: [
+    ['mlb', 'MLB'], ['lmp', 'Liga Mexicana del Pacífico', [10, 1]],
+    ['lmb', 'Liga Mexicana de Béisbol', [4, 9]], ['serie_del_caribe', 'Serie del Caribe', [1, 2]]
+  ],
   mma: [['ufc', 'UFC'], ['pfl', 'PFL']],
   tennis: [['atp', 'ATP Tour'], ['wta', 'WTA Tour'], ['grand_slams', 'Grand Slam Tennis']],
   motorsport: [['f1', 'Formula 1'], ['motogp', 'MotoGP'], ['nascar', 'NASCAR']],
@@ -44,8 +47,8 @@ export const catalogs = [
   { id: 'upcoming_today', name: 'Upcoming Today', extra: [] },
   ...sports.flatMap(([sport, name, icon]) => [
     { id: `sport_${sport}`, name: `${icon} ${name}`, extra: [], sport, optional: optionalSportIds.has(sport), extraSport: extraSports[sport] },
-    ...(leaguesBySport[sport] || []).map(([id, league]) => ({
-      id: `league_${id}`, name: `${icon} ${league}`, extra: [], sport, league
+    ...(leaguesBySport[sport] || []).map(([id, league, season]) => ({
+      id: `league_${id}`, name: `${icon} ${league}`, extra: [], sport, league, ...(season && { season })
     }))
   ]),
   {
@@ -58,6 +61,14 @@ export const standardCatalogs = catalogs.filter(catalog => !catalog.league && !c
 
 export function currentCatalogId(id) {
   return id === 'league_fis_world_cup' ? 'sport_winter' : id;
+}
+
+// Seasonal rows list [first month, last month] in Mexico City time; a range can wrap past December.
+export function inSeason(catalog, now = Date.now()) {
+  if (!catalog?.season) return true;
+  const month = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', month: 'numeric' }).format(now));
+  const [first, last] = catalog.season;
+  return first <= last ? month >= first && month <= last : month >= first || month <= last;
 }
 
 export function enabledCatalogs(value = '') {

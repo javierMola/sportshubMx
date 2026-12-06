@@ -1,3 +1,4 @@
+import { TIME_ZONE } from './fixtures.js';
 const pwhlPage = 'https://www.thepwhl.com/en/schedule';
 const apiSports = [
   ['https://v3.football.api-sports.io/fixtures', 'Soccer'],
@@ -5,7 +6,7 @@ const apiSports = [
   ['https://v1.hockey.api-sports.io/games', 'Ice Hockey'],
   ['https://v1.rugby.api-sports.io/games', 'Rugby']
 ];
-const soccerLeagues = new Set([1, 2, 3, 4, 9, 13, 39, 45, 61, 66, 78, 81, 135, 137, 140, 143]);
+const soccerLeagues = new Set([1, 2, 3, 4, 9, 13, 39, 45, 61, 66, 78, 81, 135, 137, 140, 143, 262]);
 
 function pwhlLogo(team, key) {
   const value = team?.[key]?.[0]?.secure_url?.replaceAll('\\/', '/');
@@ -47,7 +48,7 @@ export async function fetchApiSports(key, date, fetchImpl = fetch) {
   if (!key) return { rows: [], failed: false };
   const results = await Promise.allSettled(apiSports.map(async ([endpoint, sport]) => {
     const url = new URL(endpoint);
-    url.search = new URLSearchParams({ date, timezone: 'America/Toronto' });
+    url.search = new URLSearchParams({ date, timezone: TIME_ZONE });
     const response = await fetchImpl(url.href, {
       headers: { 'x-apisports-key': key.trim(), accept: 'application/json' },
       redirect: 'manual', signal: AbortSignal.timeout(6500)

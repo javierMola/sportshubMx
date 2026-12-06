@@ -1,14 +1,18 @@
 import { fetchApiSports, fetchPwhl } from './metadata-sources.js';
 import { enabledCatalogs, optionalSports } from '../docs/catalogs.js';
 
-const TIME_ZONE = 'America/Toronto';
+export const TIME_ZONE = 'America/Mexico_City';
 const FIXTURE_SPORTS = [
   '', 'Soccer', 'Ice Hockey', 'Fighting', 'Boxing', 'Tennis', 'Motorsport', 'Rugby', 'Volleyball', 'Darts', 'Cricket'
 ];
+// MLB comes from ESPN; TheSportsDB baseball is only fetched for the Mexican and Caribbean rows.
+const MEXICAN_BASEBALL = new Set(['league_lmp', 'league_lmb', 'league_serie_del_caribe']);
 function extraFixtureSports(env) {
-  const enabled = new Set(enabledCatalogs(env.SPORTHUB_CATALOGS).map(row => row.sport));
-  return [...optionalSports, ['winter', 'Skiing'], ['extreme', 'Extreme Sports']]
+  const rows = enabledCatalogs(env.SPORTHUB_CATALOGS);
+  const enabled = new Set(rows.map(row => row.sport));
+  const extra = [...optionalSports, ['winter', 'Skiing'], ['extreme', 'Extreme Sports']]
     .filter(([id, sport]) => enabled.has(id) && !FIXTURE_SPORTS.includes(sport)).map(([, sport]) => sport);
+  return rows.some(row => MEXICAN_BASEBALL.has(row.id)) ? [...extra, 'Baseball'] : extra;
 }
 const SCOREBOARDS = [
   ['football/nfl', 'American Football', 'NFL'], ['basketball/nba', 'Basketball', 'NBA'],
@@ -18,7 +22,7 @@ const SCOREBOARDS = [
   ['baseball/mlb', 'Baseball', 'MLB'], ['soccer/eng.1', 'Soccer', 'Premier League'],
   ['soccer/esp.1', 'Soccer', 'La Liga'], ['soccer/ita.1', 'Soccer', 'Serie A'],
   ['soccer/ger.1', 'Soccer', 'Bundesliga'], ['soccer/fra.1', 'Soccer', 'Ligue 1'],
-  ['soccer/uefa.champions', 'Soccer', 'UEFA Champions League'],
+  ['soccer/uefa.champions', 'Soccer', 'UEFA Champions League'], ['soccer/mex.1', 'Soccer', 'Liga MX'],
   ['mma/ufc', 'MMA', 'UFC'], ['mma/pfl', 'MMA', 'PFL'], ['racing/f1', 'Motorsport', 'Formula 1']
 ];
 const cacheOptions = { cacheEverything: true, cacheTtlByStatus: { '200-299': 600, '429': 120, '400-428': 0, '430-599': 0 } };
@@ -588,6 +592,7 @@ const LEAGUE_LOGOS = [
   [/^(?:(?:german|germany) )?bundesliga$/i, 'leaguelogos/soccer/500/10.png'],
   [/^(?:(?:french|france) )?ligue 1$/i, 'leaguelogos/soccer/500/9.png'],
   [/^(?:uefa )?champions league$/i, 'leaguelogos/soccer/500/2.png'],
+  [/^(?:(?:mexican )?liga (?:bbva )?mx|mexican primera(?: division| league)?)$/i, 'leaguelogos/soccer/500/22.png'],
   [/^(?:uefa )?europa league$/i, 'leaguelogos/soccer/500/2310.png'],
   [/^(?:english )?fa cup$/i, 'leaguelogos/soccer/500/40.png'],
   [/^(?:fifa )?world cup(?: 20\d{2})?$/i, 'leaguelogos/soccer/500/4.png']
