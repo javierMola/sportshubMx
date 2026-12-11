@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Add a Liga MX row, fed by the ESPN scoreboard, with its league logo. Liga MX also counts as a top soccer league and is kept from API-Sports.
+- Add Liga Mexicana del Pacífico, Liga Mexicana de Béisbol, and Serie del Caribe rows from TheSportsDB. TheSportsDB baseball is only requested when one of these rows is selected.
+- Seasonal rows leave the manifest and show no placeholder outside their months: LMP October–January, Serie del Caribe January–February, LMB April–September.
+- Times and the "today" boundary now use Mexico City time instead of Toronto.
+
 ## 0.4.2
 
 - Sport-O-Hub gets a new name and wordmark.

@@ -1,7 +1,7 @@
 import { loadFixtures, postedScheduleFixtures, detailsBackground, eventPoster, matchupPoster, promotionArtwork, publicBadge, scoreboardPoster } from './fixtures.js';
 import { rankStreams } from './stream-quality.js';
 import { classifyLanguage, streamLanguageAllowed } from './stream-language.js';
-import { catalogs, enabledCatalogs, optionalSports, sports } from '../docs/catalogs.js';
+import { catalogs, enabledCatalogs, inSeason, optionalSports, sports } from '../docs/catalogs.js';
 
 const SPORTS = sports.map(([id, name]) => [id, name]);
 const OPTIONAL_SPORT_IDS = new Set(optionalSports.map(([id]) => id));
@@ -77,7 +77,7 @@ function sportFrom(item, provider, cnc) {
   if (/\bpwhl\b|\bnhl\b|ice hockey|hockey|\bkhl\b|\bahl\b/.test(all)) return 'hockey';
   if (/\b(?:extreme sports?|action sports?|skateboard(?:ing)?|bmx|x games|freestyle motocross|fmx|mountain bik(?:e|ing))\b/.test(all)) return 'extreme';
   if (/\b(?:winter\s?sports?|ski(?:ing| jumping)?|snowboard(?:ing| cross)?|biathlon|bobsleigh|bobsled|curling|luge|figure skating|speed skating|nordic combined|giant slalom)\b/.test(all)) return 'winter';
-  if (/\bmlb\b|baseball|world baseball classic|\bnpb\b|\bkbo\b/.test(all)) return 'baseball';
+  if (/\bmlb\b|baseball|b[eé]isbol|world baseball classic|\bnpb\b|\bkbo\b|serie del caribe|caribbean series/.test(all)) return 'baseball';
   if (/\bufc\b|\bmma\b|kickboxing|wrestling|\bwwe\b|\baew\b|fight night|budo[ -]+sento(?:[ -]+championship)?|\bone championship\b|\bpfl\b/.test(all)) return 'mma';
   if (/tennis|\batp\b|\bwta\b|wimbledon/.test(all)) return 'tennis';
   if (/motorsport|formula ?1|\bf1\b|moto\s?gp|nascar/.test(all)) return 'motorsport';
@@ -89,7 +89,7 @@ const MAJOR_BASKETBALL = /\bnba\b|\bwnba\b|national basketball association|\bnca
 const MAJOR_FOOTBALL = /\bnfl\b|national football league|\bncaa\b|college football|\bcfb\b|\bfbs\b|college football playoff|\bcfp\b|\bbig (?:ten|12)\b|\bsec\b|\bacc\b|\bpac[- ]?12\b/;
 const EXCLUDED_BASKETBALL = /euroleague|eurocup|\bfiba\b|\bacb\b|liga endesa|\bnbl\b|\bcba\b|\bbl\b|\blnb\b|\bleg[a]? basket\b|\bgleague\b|g league|development league|high school|\bu\s?1[6789]\b|under[- ]?1[6789]/;
 const EXCLUDED_FOOTBALL = /\bcfl\b|canadian football|\b(xfl|ufl|usfl)\b|european league of football|\belf\b|arena football|indoor football|high school|\bfcs\b|division ii|division iii/;
-const TOP_SOCCER = /^(?:(?:english |england )?premier league|epl|(?:spanish |spain )?la ?liga|(?:italian |italy )?serie a|(?:german |germany )?bundesliga|(?:french |france )?ligue 1|(?:english )?fa cup|copa del rey|dfb pokal|coppa italia|coupe de france|(?:uefa )?(?:champions league|europa league|european championship|euro(?: 20\d{2})?)|(?:fifa )?(?:world cup|club world cup)(?: 20\d{2})?|(?:conmebol )?(?:copa america|copa libertadores))$/;
+const TOP_SOCCER = /^(?:(?:english |england )?premier league|epl|(?:spanish |spain )?la ?liga|(?:italian |italy )?serie a|(?:german |germany )?bundesliga|(?:french |france )?ligue 1|(?:english )?fa cup|copa del rey|dfb pokal|coppa italia|coupe de france|(?:uefa )?(?:champions league|europa league|european championship|euro(?: 20\d{2})?)|(?:fifa )?(?:world cup|club world cup)(?: 20\d{2})?|(?:conmebol )?(?:copa america|copa libertadores)|(?:mexican )?liga (?:bbva )?mx|mexican primera(?: division| league)?|liga mx (?:apertura|clausura))$/;
 const LOWER_SOCCER = /^(?:(?:english |england |efl |sky bet )*(?:league (?:one|two|1|2)|(?:league )?championship|national league(?: north| south)?)|(?:german |germany )?(?:2 bundesliga|bundesliga 2|3 liga)|(?:italian |italy )?serie [bc]|(?:spanish |spain )?(?:la liga 2|laliga 2|segunda division)|(?:french |france )?ligue 2|(?:dutch |netherlands )?eerste divisie|(?:portuguese |portugal )?liga portugal 2|scottish championship)$/;
 const soccerCompetition = competition => String(competition || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const isLowerSoccer = event => event.sport === 'soccer' && LOWER_SOCCER.test(soccerCompetition(event.competition));
@@ -599,6 +599,10 @@ const leagueLabels = {
   Bundesliga: /^(?:german |germany )?bundesliga$/i,
   'Ligue 1': /^(?:french |france )?ligue 1$/i,
   'UEFA Champions League': /^(?:uefa )?champions league$/i,
+  'Liga MX': /^(?:(?:mexican )?liga (?:bbva )?mx(?: (?:apertura|clausura))?|mexican primera(?: division| league)?)$/i,
+  'Liga Mexicana del Pacífico': /\b(?:liga mexicana del pac[ií]fico|mexican pacific league|lmp)\b/i,
+  'Liga Mexicana de Béisbol': /\b(?:liga mexicana de b[eé]isbol|mexican (?:baseball )?league|lmb)\b/i,
+  'Serie del Caribe': /\b(?:serie del caribe|caribbean series)\b/i,
   'NCAA Football': /\b(?:ncaa football|college football|cfb|fbs|fcs)\b/i,
   'NCAA Basketball': /\b(?:ncaa basketball|college basketball|ncaab|march madness)\b/i,
   UFC: /\b(?:ufc|ultimate fighting championship)\b/i,
@@ -924,7 +928,7 @@ function manifest(env = {}, rows = enabledCatalogs(env.SPORTHUB_CATALOGS)) {
     id: 'community.sportshub.live', version: '0.4.2', name: 'Sport-O-Hub',
     description: 'Live sports and today’s upcoming games, with configurable stream languages.',
     resources: ['catalog', 'meta', 'stream'], types: ['tv'], idPrefixes: ['sh_'],
-    catalogs: rows.map(({ id, name, extra }) => ({ type: 'tv', id, name, extra })),
+    catalogs: rows.filter(row => inSeason(row)).map(({ id, name, extra }) => ({ type: 'tv', id, name, extra })),
     behaviorHints: { configurable: false, configurationRequired: false }
   };
 }
@@ -1010,7 +1014,7 @@ export default {
       } else {
         events = scheduledEvents(schedule, catalog, env, availableCatalogs);
       }
-      const empty = !events.length && sport && !(catalog.league && hideEmptyLeagues)
+      const empty = !events.length && sport && !(catalog.league && (hideEmptyLeagues || !inSeason(catalog)))
         && emptySport(catalog.league ? catalog.id : sport);
       if (empty) events.push(empty);
       const metas = events.map(event => metaOf(event, publicBase || url.origin, artworkExtension));

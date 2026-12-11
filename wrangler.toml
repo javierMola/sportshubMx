@@ -1,4 +1,4 @@
-name = "sportshub-addon"
+name = "sportshubmx"
 main = "src/worker.js"
 compatibility_date = "2026-11-23"
 workers_dev = true
@@ -7,3 +7,7 @@ workers_dev = true
 type = "Data"
 globs = ["**/*.ttf"]
 fallthrough = true
+
+[vars]
+# Filas del catálogo: las de siempre más Liga MX y béisbol mexicano (cada liga se oculta fuera de temporada).
+SPORTHUB_CATALOGS = "live_now,upcoming_today,sport_soccer,sport_football,sport_basketball,sport_hockey,sport_baseball,sport_mma,sport_tennis,sport_motorsport,sport_rugby,sport_other,sport_winter,sport_extreme,sport_soccer_lower,league_liga_mx,league_lmp,league_lmb,league_serie_del_caribe"
