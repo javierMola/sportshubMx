@@ -95,7 +95,7 @@ const soccerCompetition = competition => String(competition || '').toLowerCase()
 const isLowerSoccer = event => event.sport === 'soccer' && LOWER_SOCCER.test(soccerCompetition(event.competition));
 function eligibleEvent(sport, item, cnc, competition) {
   const info = cnc?.eventInfo || {};
-  const label = [competition,item.category,item.league,item.tournament,item.competition,item.eventCat,info.eventCat,info.eventName,item.name,item.title,item.description].join(' ').toLowerCase();
+  const label = [competition,item.sport,item.genres,item.genre,item.category,item.league,item.tournament,item.competition,item.eventCat,info.sport,info.eventCat,info.eventName,item.name,item.title,item.description].join(' ').toLowerCase();
   if (sport === 'soccer') {
     const league = soccerCompetition(competition);
     return TOP_SOCCER.test(league) || LOWER_SOCCER.test(league);
@@ -104,7 +104,7 @@ function eligibleEvent(sport, item, cnc, competition) {
   if (sport === 'football') return !EXCLUDED_FOOTBALL.test(label) && MAJOR_FOOTBALL.test(label);
   if (sport === 'tennis') return /grand slam|australian open|roland garros|french open|wimbledon|us open|\batp\b|\bwta\b|masters|davis cup|billie jean king cup|olympic/.test(label);
   if (sport === 'motorsport') return /formula ?1|\bf1\b|moto\s?gp|nascar|grand prix/.test(label) && !/formula ?2|formula ?3|\bf2\b|\bf3\b/.test(label);
-  if (sport === 'other') return !optionalSportFrom(label) && !/test match|soccer|football/.test(label);
+  if (sport === 'other') return /\b(?:sports?|athletics?|soccer|football|basketball|baseball|hockey|rugby|tennis|volleyball|cricket|golf|cycling|boxing|mma|ufc|wrestling|motorsport|formula ?1|f1|moto ?gp|nascar|racing|race|snooker|darts|bowling|handball|lacrosse|swimming|diving|gymnastics|badminton|table tennis|ping pong|marathon|triathlon|skiing|snowboarding|curling|rowing|sailing|surfing|skateboarding|bmx|esports|e sports|world cup|champions league|grand prix|fight night|pga|lpga|atp|wta|nfl|nba|mlb|nhl|pwhl|ncaa)\b/i.test(label);
   return true;
 }
 function isPromo(item) {
@@ -1068,4 +1068,4 @@ export default {
     return json({ error: 'Not found' }, 404);
   }
 };
-export { SPORTS, SPORT_ICONS, PROVIDERS, eventFrom, sameFixture, mergeEvents, makeId, parseId, manifest, metaOf, sportFrom, appendPath, isUsableStream, isEnglishStream };
+export { SPORTS, SPORT_ICONS, PROVIDERS, eventFrom, sameFixture, mergeEvents, makeId, parseId, manifest, metaOf, sportFrom, appendPath, isUsableStream, isEnglishStream, eligibleEvent };
